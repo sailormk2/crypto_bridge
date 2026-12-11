@@ -116,6 +116,38 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_up
     $showSettings = true;
 }
 
+$keyUpdateMessage = '';
+$keyUpdateError = '';
+if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_upbit_keys'])) {
+    $pass = trim((string) ($_POST['key_passphrase'] ?? ''));
+    $newAccess = trim((string) ($_POST['new_upbit_key'] ?? ''));
+    $newSecret = trim((string) ($_POST['new_upbit_secret'] ?? ''));
+
+    if (!$pass || !$newAccess || !$newSecret) {
+        $keyUpdateError = 'Passphrase와 새 Upbit Access/Secret Key를 모두 입력해주세요.';
+    } elseif (!file_exists($configPhpPath)) {
+        $keyUpdateError = 'config.php가 없습니다. index.php에서 먼저 설치를 완료해주세요.';
+    } else {
+        $existingDecrypt = Crypto::decrypt($config['upbitKey'] ?? '', $pass);
+        if ($existingDecrypt === false || $existingDecrypt === '') {
+            $keyUpdateError = '기존 Passphrase가 일치하지 않습니다.';
+        } else {
+            $config['upbitKey'] = Crypto::encrypt($newAccess, $pass);
+            $config['upbitSecret'] = Crypto::encrypt($newSecret, $pass);
+            $config['updatedAt'] = date('Y-m-d H:i:s');
+            $phpExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($config, true) . ";\n";
+            if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
+                @chmod($configPhpPath, 0600);
+                @unlink(__DIR__ . '/data/rate_limit.json');
+                $keyUpdateMessage = '새 Upbit API 키가 암호화되어 저장되었습니다! 이제 아이봇에서 연결 테스트를 누르세요.';
+            } else {
+                $keyUpdateError = 'config.php 저장에 실패했습니다.';
+            }
+        }
+    }
+    $showSettings = true;
+}
+
 $previewPublic = $isLoggedIn && isset($_GET['preview']) && $_GET['preview'] === 'public';
 $applyPrivacy = !$isLoggedIn || $previewPublic;
 
@@ -367,6 +399,38 @@ function fmtPct($val) {
                     <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
                         <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
                         <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
+                    </form>
+                </div>
+
+                <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                    <h4 style="margin:0 0 0.4rem;">Upbit API 키 갱신 (만료·재발급 시)</h4>
+                    <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
+                        기존 Bridge 연결키와 매매일지는 그대로 유지한 채 업비트 API 키만 새로 암호화해 교체합니다.
+                    </p>
+                    <?php if ($keyUpdateMessage): ?>
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.82rem; margin-bottom:0.75rem;">
+                            <?php echo htmlspecialchars($keyUpdateMessage, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($keyUpdateError): ?>
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:#f87171; font-size:0.82rem; margin-bottom:0.75rem;">
+                            <?php echo htmlspecialchars($keyUpdateError, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+                    <form method="POST">
+                        <div class="form-row">
+                            <label class="txt">기존 복호화 암호 (Passphrase)</label>
+                            <input type="password" name="key_passphrase" placeholder="설치 시 지정한 Passphrase" required>
+                        </div>
+                        <div class="form-row">
+                            <label class="txt">새 Upbit Access Key</label>
+                            <input type="text" name="new_upbit_key" placeholder="새 Access Key" required>
+                        </div>
+                        <div class="form-row">
+                            <label class="txt">새 Upbit Secret Key</label>
+                            <input type="password" name="new_upbit_secret" placeholder="새 Secret Key" required>
+                        </div>
+                        <button type="submit" name="update_upbit_keys" value="1" class="btn-primary">Upbit API 키 교체 저장</button>
                     </form>
                 </div>
             </div>
