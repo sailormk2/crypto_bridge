@@ -14,7 +14,12 @@ require_once __DIR__ . '/utils/upbit.php';
 require_once __DIR__ . '/utils/journal.php';
 
 function respondJson($statusCode, $payload) {
-    http_response_code($statusCode);
+    // Shared hostings (e.g. Apache ErrorDocument on 401/403/405) may replace non-200 bodies with HTML.
+    // Always emit HTTP 200 for JSON responses and carry the logical status in `httpStatus`.
+    http_response_code(200);
+    if (!isset($payload['httpStatus'])) {
+        $payload['httpStatus'] = $statusCode;
+    }
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
