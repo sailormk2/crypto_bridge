@@ -11,6 +11,7 @@ session_start();
 
 require_once __DIR__ . '/utils/crypto.php';
 require_once __DIR__ . '/utils/journal.php';
+require_once __DIR__ . '/utils/updater.php';
 
 $configPhpPath = __DIR__ . '/data/config.php';
 $configJsonPath = __DIR__ . '/data/config.json';
@@ -36,6 +37,9 @@ if (!empty($config['dashboardPrivate']) && !file_exists(__DIR__ . '/data/privacy
 $isLoggedIn = !empty($_SESSION['ipick_dash_admin']);
 $loginError = '';
 $saveMessage = '';
+$updateMessage = '';
+$updateError = '';
+$updateCheckResult = null;
 $showSettings = isset($_GET['settings']);
 
 if (isset($_POST['logout'])) {
@@ -85,6 +89,29 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_p
     if (JournalStore::savePrivacySettings($nextPrivacy)) {
         $privacy = JournalStore::getPrivacySettings();
         $saveMessage = '개인 프라이버시 설정이 저장되었습니다.';
+    }
+    $showSettings = true;
+}
+
+if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['check_update'])) {
+    $res = BridgeUpdater::checkLatestVersion();
+    if (!empty($res['success'])) {
+        $updateCheckResult = $res;
+        $updateMessage = !empty($res['hasUpdate'])
+            ? "새 버전(v{$res['latest']})이 있습니다! (현재: v{$res['current']})"
+            : "현재 최신 버전(v{$res['current']})을 사용 중입니다.";
+    } else {
+        $updateError = $res['error'] ?? '버전 확인 실패';
+    }
+    $showSettings = true;
+}
+
+if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_update'])) {
+    $res = BridgeUpdater::performUpdate();
+    if (!empty($res['success'])) {
+        $updateMessage = "업그레이드 완료! (v{$res['newVersion']}, {$res['updatedCount']}개 파일 갱신, 설정/데이터 보존됨)";
+    } else {
+        $updateError = $res['error'] ?? '업그레이드 실패';
     }
     $showSettings = true;
 }
@@ -321,6 +348,27 @@ function fmtPct($val) {
                     </label>
                     <button type="submit" name="save_privacy" class="btn-primary" style="margin-top:0.5rem;">프라이버시 설정 저장</button>
                 </form>
+
+                <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                    <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>)</h4>
+                    <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
+                        GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
+                    </p>
+                    <?php if ($updateMessage): ?>
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.82rem; margin-bottom:0.75rem;">
+                            <?php echo htmlspecialchars($updateMessage, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($updateError): ?>
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:#f87171; font-size:0.82rem; margin-bottom:0.75rem;">
+                            <?php echo htmlspecialchars($updateError, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+                    <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                        <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
+                        <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
+                    </form>
+                </div>
             </div>
         <?php endif; ?>
     <?php elseif (!$canViewJournal): ?>
