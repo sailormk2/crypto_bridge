@@ -70,6 +70,11 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 'upbitSecret' => Crypto::encrypt($upbitSecret, $passphrase),
                 'bridgeApiKey' => $bridgeApiKey,
                 'allowedIps' => $allowedIps,
+                'dbHost' => trim($_POST['dbHost'] ?? ''),
+                'dbName' => trim($_POST['dbName'] ?? ''),
+                'dbUser' => trim($_POST['dbUser'] ?? ''),
+                'dbPass' => (string) ($_POST['dbPass'] ?? ''),
+                'dashboardPrivate' => !empty($_POST['dashboardPrivate']),
                 'updatedAt' => date('Y-m-d H:i:s')
             ];
 
@@ -229,6 +234,11 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
             <div style="font-size: 0.82rem; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 1rem;">
                 <strong>API Endpoint (POST):</strong>
                 <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('Endpoint URL이 복사되었습니다!');"><?php echo htmlspecialchars($endpointUrl, ENT_QUOTES, 'UTF-8'); ?></div>
+                <div style="margin-top: 0.9rem;">
+                    <a href="dashboard.php" style="display:block; text-align:center; padding:0.7rem; border-radius:8px; background:var(--primary); color:#fff; font-weight:700; text-decoration:none;">
+                        매매일지 &amp; 시세 대시보드 열기 (dashboard.php)
+                    </a>
+                </div>
             </div>
         <?php else: ?>
             <form method="POST">
@@ -259,6 +269,19 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
                 <div class="form-group">
                     <label>허용할 메인 서버 IP (선택, 쉼표로 구분)</label>
                     <input type="text" name="allowedIps" placeholder="예: 1.2.3.4, 5.6.7.8 (비워두면 모든 IP 허용)">
+                </div>
+                <div class="form-group" style="border-top: 1px solid var(--border); padding-top: 0.8rem; margin-top: 0.8rem;">
+                    <label>매매일지 DB 설정 (선택 - 비워두면 파일 자동 저장)</label>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                        <input type="text" name="dbHost" placeholder="DB 호스트 (예: localhost)">
+                        <input type="text" name="dbName" placeholder="DB명 (예: sailormk)">
+                        <input type="text" name="dbUser" placeholder="DB 아이디">
+                        <input type="password" name="dbPass" placeholder="DB 비밀번호">
+                    </div>
+                </div>
+                <div class="form-group" style="display:flex; align-items:center; gap:0.5rem;">
+                    <input type="checkbox" id="dashboardPrivate" name="dashboardPrivate" value="1" style="width:auto;">
+                    <label for="dashboardPrivate" style="margin:0; cursor:pointer;">매매일지 대시보드를 Passphrase로 잠금 (비공개)</label>
                 </div>
                 <button type="submit" name="setup">설치 완료하기</button>
             </form>

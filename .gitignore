@@ -2,6 +2,8 @@ data/config.php
 data/config.json
 data/nonces.json
 data/rate_limit.json
+data/trades.json
+data/ticker_cache.json
 *.log
 .DS_Store
 ipick_bridge.zip

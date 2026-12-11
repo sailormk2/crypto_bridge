@@ -11,6 +11,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/utils/crypto.php';
 require_once __DIR__ . '/utils/upbit.php';
+require_once __DIR__ . '/utils/journal.php';
 
 function respondJson($statusCode, $payload) {
     http_response_code($statusCode);
@@ -542,6 +543,23 @@ switch ($action) {
             'error' => !$isSuccess ? formatUpbitError($res['data'], $res['status']) : null,
             'rateLimit' => $res['rateLimit'] ?? null
         ]);
+
+    case 'log_trade':
+        $trade = $input['trade'] ?? null;
+        if (!is_array($trade) || empty($trade['symbol'])) {
+            respondJson(400, ['success' => false, 'error' => 'Missing trade payload']);
+        }
+        $journal = new JournalStore($config);
+        $saved = $journal->recordTrade($trade);
+        respondJson($saved ? 200 : 500, [
+            'success' => $saved,
+            'storage' => $journal->isUsingMysql() ? 'mysql' : 'json'
+        ]);
+
+    case 'get_journal':
+        $modeFilter = $input['mode'] ?? 'all';
+        $journal = new JournalStore($config);
+        respondJson(200, array_merge(['success' => true], $journal->getSummaryAndJournals($modeFilter)));
 
     default:
         respondJson(400, ['success' => false, 'error' => 'Unknown action: ' . $action]);
