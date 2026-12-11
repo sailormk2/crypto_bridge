@@ -64,6 +64,11 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            $dashUser = trim($_POST['dashboardUser'] ?? '');
+            $dashPass = (string) ($_POST['dashboardPass'] ?? '');
+            if ($dashUser === '') $dashUser = $telegramId;
+            if ($dashPass === '') $dashPass = $passphrase;
+
             $config = [
                 'telegramId' => $telegramId,
                 'upbitKey' => Crypto::encrypt($upbitKey, $passphrase),
@@ -74,6 +79,8 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 'dbName' => trim($_POST['dbName'] ?? ''),
                 'dbUser' => trim($_POST['dbUser'] ?? ''),
                 'dbPass' => (string) ($_POST['dbPass'] ?? ''),
+                'dashboardUser' => $dashUser,
+                'dashboardPassHash' => password_hash($dashPass, PASSWORD_DEFAULT),
                 'dashboardPrivate' => !empty($_POST['dashboardPrivate']),
                 'updatedAt' => date('Y-m-d H:i:s')
             ];
@@ -277,6 +284,13 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
                         <input type="text" name="dbName" placeholder="DB명 (예: sailormk)">
                         <input type="text" name="dbUser" placeholder="DB 아이디">
                         <input type="password" name="dbPass" placeholder="DB 비밀번호">
+                    </div>
+                </div>
+                <div class="form-group" style="border-top: 1px solid var(--border); padding-top: 0.8rem; margin-top: 0.8rem;">
+                    <label>대시보드(매매일지 홈페이지) 관리자 로그인 계정</label>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                        <input type="text" name="dashboardUser" placeholder="관리 아이디 (예: admin)" required>
+                        <input type="password" name="dashboardPass" placeholder="관리 비밀번호" required>
                     </div>
                 </div>
                 <div class="form-group" style="display:flex; align-items:center; gap:0.5rem;">

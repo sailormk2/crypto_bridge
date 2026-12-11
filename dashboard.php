@@ -1,8 +1,9 @@
 <?php
 /**
  * iPick Bridge - Trading Journal & Live Market Dashboard
- * Displays live BTC / ETH / XRP prices, Real/Demo summary (Day/Week/Month/Year),
- * and daily trading journal board with expandable trade details.
+ * - Live BTC / ETH / XRP prices
+ * - Real / Demo summary & daily journal board
+ * - Admin login (ID + Password set during install) + Privacy/Blind settings
  */
 
 define('IPICK_BRIDGE', true);
@@ -27,33 +28,86 @@ if (isset($_GET['tickers'])) {
     exit;
 }
 
-$isLocked = !empty($config['dashboardPrivate']);
-$unlocked = !$isLocked || !empty($_SESSION['ipick_dash_unlocked']);
+$privacy = JournalStore::getPrivacySettings();
+if (!empty($config['dashboardPrivate']) && !file_exists(__DIR__ . '/data/privacy.php')) {
+    $privacy['requireLoginForAll'] = true;
+}
+
+$isLoggedIn = !empty($_SESSION['ipick_dash_admin']);
 $loginError = '';
+$saveMessage = '';
+$showSettings = isset($_GET['settings']);
 
 if (isset($_POST['logout'])) {
-    unset($_SESSION['ipick_dash_unlocked']);
-    $unlocked = false;
+    unset($_SESSION['ipick_dash_admin']);
+    $isLoggedIn = false;
+    $showSettings = false;
 }
 
-if ($isLocked && !$unlocked && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['unlock_passphrase'])) {
-    $pw = (string) ($_POST['unlock_passphrase'] ?? '');
-    $test = Crypto::decrypt($config['upbitKey'] ?? '', $pw);
-    if ($test !== false && $test !== '') {
-        $_SESSION['ipick_dash_unlocked'] = true;
-        $unlocked = true;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
+    $inputUser = trim((string) ($_POST['dash_user'] ?? ''));
+    $inputPass = (string) ($_POST['dash_pass'] ?? '');
+
+    $expectedUser = (string) ($config['dashboardUser'] ?? ($config['telegramId'] ?? ''));
+    $passHash = (string) ($config['dashboardPassHash'] ?? '');
+
+    $userOk = ($expectedUser !== '' && hash_equals($expectedUser, $inputUser));
+    $passOk = false;
+    if ($passHash !== '') {
+        $passOk = password_verify($inputPass, $passHash);
     } else {
-        $loginError = '암호가 올바르지 않습니다.';
+        // Legacy fallback if installed before dashboardPassHash existed
+        $dec = Crypto::decrypt($config['upbitKey'] ?? '', $inputPass);
+        $passOk = ($dec !== false && $dec !== '');
+    }
+
+    if ($userOk && $passOk) {
+        $_SESSION['ipick_dash_admin'] = true;
+        $isLoggedIn = true;
+        if (isset($_POST['redirect_settings']) && $_POST['redirect_settings'] === '1') {
+            $showSettings = true;
+        }
+    } else {
+        $loginError = '아이디 또는 비밀번호가 올바르지 않습니다.';
+        $showSettings = true;
     }
 }
+
+if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_privacy'])) {
+    $nextPrivacy = [
+        'siteTitle' => $_POST['siteTitle'] ?? 'Trading Journal & Market Board',
+        'siteSubtitle' => $_POST['siteSubtitle'] ?? '',
+        'hideTotalSummaryAmounts' => !empty($_POST['hideTotalSummaryAmounts']),
+        'hideTradeAmounts' => !empty($_POST['hideTradeAmounts']),
+        'hideDemoTrades' => !empty($_POST['hideDemoTrades']),
+        'requireLoginForAll' => !empty($_POST['requireLoginForAll']),
+    ];
+    if (JournalStore::savePrivacySettings($nextPrivacy)) {
+        $privacy = JournalStore::getPrivacySettings();
+        $saveMessage = '개인 프라이버시 설정이 저장되었습니다.';
+    }
+    $showSettings = true;
+}
+
+$previewPublic = $isLoggedIn && isset($_GET['preview']) && $_GET['preview'] === 'public';
+$applyPrivacy = !$isLoggedIn || $previewPublic;
+
+$canViewJournal = !($applyPrivacy && !empty($privacy['requireLoginForAll']));
+$hideSummaryAmt = $applyPrivacy && !empty($privacy['hideTotalSummaryAmounts']);
+$hideTradeAmt = $applyPrivacy && !empty($privacy['hideTradeAmounts']);
+$hideDemo = $applyPrivacy && !empty($privacy['hideDemoTrades']);
 
 $modeFilter = $_GET['mode'] ?? 'all';
 if (!in_array($modeFilter, ['all', 'real', 'demo'], true)) {
     $modeFilter = 'all';
 }
+if ($hideDemo && $modeFilter === 'demo') {
+    $modeFilter = 'real';
+}
+$effectiveMode = $hideDemo ? 'real' : $modeFilter;
 
 $journalStore = new JournalStore($config);
-$data = $unlocked ? $journalStore->getSummaryAndJournals($modeFilter) : ['summary' => [], 'journals' => [], 'storage' => ''];
+$data = $canViewJournal ? $journalStore->getSummaryAndJournals($effectiveMode) : ['summary' => [], 'journals' => [], 'storage' => ''];
 $summary = $data['summary'] ?? [];
 $journals = $data['journals'] ?? [];
 $tickers = JournalStore::getPublicTickers();
@@ -63,122 +117,115 @@ function fmtKrw($val) {
     $sign = $num > 0 ? '+' : '';
     return $sign . number_format(round($num)) . '원';
 }
+
+function fmtPct($val) {
+    $num = (float) $val;
+    $sign = $num > 0 ? '+' : '';
+    return $sign . number_format($num, 2) . '%';
+}
 ?>
 <!DOCTYPE html>
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>iPick Bridge | 매매일지 &amp; 수익 대시보드</title>
+    <title><?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?></title>
     <style>
         :root {
             --bg: #0b1120;
             --card: #111827;
-            --card-alt: #1e293b;
             --border: #263248;
             --text: #f1f5f9;
             --muted: #94a3b8;
             --blue: #3b82f6;
             --green: #10b981;
             --red: #ef4444;
-            --amber: #f59e0b;
         }
         * { box-sizing: border-box; }
         body {
-            margin: 0;
-            padding: 1.5rem 1rem 3rem;
+            margin: 0; padding: 1.5rem 1rem 3rem;
             background: radial-gradient(circle at top right, #172554 0%, var(--bg) 45%);
             color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
         }
         .wrap { max-width: 1120px; margin: 0 auto; }
-        .topbar {
-            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-            gap: 1rem; margin-bottom: 1.25rem;
-        }
-        .title h1 { margin: 0; font-size: 1.4rem; display: flex; align-items: center; gap: 0.5rem; }
+        .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+        .title h1 { margin: 0; font-size: 1.4rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
         .title p { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
-        .tabs { display: flex; gap: 0.45rem; flex-wrap: wrap; }
+        .tabs { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
         .tab {
-            padding: 0.48rem 0.95rem; border-radius: 8px; border: 1px solid var(--border);
-            background: var(--card); color: var(--muted); text-decoration: none; font-size: 0.85rem; font-weight: 600;
+            padding: 0.48rem 0.9rem; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--card); color: var(--muted); text-decoration: none; font-size: 0.84rem; font-weight: 600; cursor: pointer;
         }
         .tab.active { background: var(--blue); border-color: var(--blue); color: #fff; }
-        .ticker-grid {
-            display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-            gap: 0.85rem; margin-bottom: 1.25rem;
-        }
-        .ticker-card {
-            background: rgba(17, 24, 39, 0.92); border: 1px solid var(--border);
-            border-radius: 12px; padding: 0.95rem 1.1rem;
-            display: flex; justify-content: space-between; align-items: center;
-        }
+        .admin-pill { font-size: 0.72rem; padding: 0.2rem 0.5rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+        .ticker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
+        .ticker-card { background: rgba(17, 24, 39, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem 1.1rem; display: flex; justify-content: space-between; align-items: center; }
         .ticker-name { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
         .ticker-price { font-size: 1.2rem; font-weight: 700; margin-top: 0.2rem; }
         .ticker-chg { font-size: 0.85rem; font-weight: 700; padding: 0.25rem 0.55rem; border-radius: 6px; }
         .up { color: #34d399; background: rgba(16, 185, 129, 0.12); }
         .down { color: #f87171; background: rgba(239, 68, 68, 0.12); }
-        .summary-grid {
-            display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-            gap: 0.85rem; margin-bottom: 1.5rem;
-        }
-        .stat-card {
-            background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem;
-        }
+        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; margin-bottom: 1.5rem; }
+        .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
         .stat-label { font-size: 0.78rem; color: var(--muted); }
-        .stat-val { font-size: 1.25rem; font-weight: 700; margin-top: 0.35rem; }
+        .stat-val { font-size: 1.2rem; font-weight: 700; margin-top: 0.35rem; }
+        .stat-sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.25rem; }
         .pos { color: #34d399; }
         .neg { color: #f87171; }
         .journal-list { display: flex; flex-direction: column; gap: 1rem; }
-        .journal-card {
-            background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-        }
-        .journal-head {
-            padding: 1rem 1.2rem; background: rgba(30, 41, 59, 0.55);
-            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;
-            cursor: pointer;
-        }
+        .journal-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+        .journal-head { padding: 1rem 1.2rem; background: rgba(30, 41, 59, 0.55); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
         .journal-date { font-size: 1.02rem; font-weight: 700; }
         .journal-meta { display: flex; gap: 0.9rem; align-items: center; font-size: 0.85rem; color: var(--muted); flex-wrap: wrap; }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
         th, td { padding: 0.7rem 0.9rem; text-align: left; border-top: 1px solid var(--border); white-space: nowrap; }
         th { color: var(--muted); font-weight: 600; background: rgba(15, 23, 42, 0.55); }
-        .badge {
-            display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
-        }
+        .badge { display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
         .badge-real { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
         .badge-demo { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
-        .empty {
-            background: var(--card); border: 1px dashed var(--border); border-radius: 12px;
-            padding: 2.5rem 1rem; text-align: center; color: var(--muted);
+        .panel-box { max-width: 560px; margin: 1.5rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+        .form-row { margin-bottom: 0.9rem; }
+        .form-row label.txt { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.3rem; font-weight: 600; }
+        .form-row input[type="text"], .form-row input[type="password"] {
+            width: 100%; padding: 0.6rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);
         }
-        .lock-box {
-            max-width: 400px; margin: 4rem auto; background: var(--card); border: 1px solid var(--border);
-            border-radius: 12px; padding: 1.75rem; text-align: center;
-        }
-        .lock-box input {
-            width: 100%; padding: 0.65rem 0.8rem; border-radius: 8px; border: 1px solid var(--border);
-            background: var(--bg); color: var(--text); margin: 0.85rem 0;
-        }
-        .lock-box button {
-            width: 100%; padding: 0.7rem; border-radius: 8px; border: none;
-            background: var(--blue); color: #fff; font-weight: 700; cursor: pointer;
-        }
+        .check-row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.6rem; background: rgba(15, 23, 42, 0.45); cursor: pointer; }
+        .check-row input { margin-top: 0.2rem; }
+        .btn-primary { width: 100%; padding: 0.7rem; border-radius: 8px; border: none; background: var(--blue); color: #fff; font-weight: 700; cursor: pointer; }
+        .empty { background: var(--card); border: 1px dashed var(--border); border-radius: 12px; padding: 2.5rem 1rem; text-align: center; color: var(--muted); }
     </style>
 </head>
 <body>
 <div class="wrap">
     <div class="topbar">
         <div class="title">
-            <h1>Trading Journal &amp; Market Board</h1>
-            <p>실시간 주요 코인 시세와 개인 실전/모의 매매일지를 한눈에 확인합니다.</p>
+            <h1>
+                <?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>
+                <?php if ($isLoggedIn): ?>
+                    <span class="admin-pill"><?php echo $previewPublic ? '공개 화면 미리보기' : '관리자 로그인됨'; ?></span>
+                <?php endif; ?>
+            </h1>
+            <p><?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
         </div>
         <div class="tabs">
-            <a href="?mode=all" class="tab <?php echo $modeFilter === 'all' ? 'active' : ''; ?>">전체 내역</a>
-            <a href="?mode=real" class="tab <?php echo $modeFilter === 'real' ? 'active' : ''; ?>">실전매매</a>
-            <a href="?mode=demo" class="tab <?php echo $modeFilter === 'demo' ? 'active' : ''; ?>">모의거래</a>
-            <a href="index.php" class="tab">브릿지 설정</a>
+            <a href="?mode=all" class="tab <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">전체 내역</a>
+            <a href="?mode=real" class="tab <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">실전매매</a>
+            <?php if (!$hideDemo): ?>
+                <a href="?mode=demo" class="tab <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">모의거래</a>
+            <?php endif; ?>
+            <?php if ($isLoggedIn): ?>
+                <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="tab">
+                    <?php echo $previewPublic ? '내 금액 보기' : '공개화면 미리보기'; ?>
+                </a>
+                <a href="?settings=1" class="tab <?php echo $showSettings ? 'active' : ''; ?>">개인 설정</a>
+                <form method="POST" style="margin:0;">
+                    <button type="submit" name="logout" value="1" class="tab">로그아웃</button>
+                </form>
+            <?php else: ?>
+                <a href="?settings=1" class="tab <?php echo $showSettings ? 'active' : ''; ?>">설정</a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -205,40 +252,143 @@ function fmtKrw($val) {
         <?php endforeach; ?>
     </div>
 
-    <?php if (!$unlocked): ?>
-        <div class="lock-box">
+    <?php if ($showSettings): ?>
+        <?php if (!$isLoggedIn): ?>
+            <div class="panel-box">
+                <h3 style="margin-top:0;">대시보드 관리자 로그인</h3>
+                <p style="font-size:0.84rem; color:var(--muted);">브릿지 설치 시 지정한 관리 아이디와 비밀번호를 입력하세요.</p>
+                <?php if ($loginError): ?>
+                    <div style="color:#f87171; font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
+                <?php endif; ?>
+                <form method="POST">
+                    <input type="hidden" name="redirect_settings" value="1">
+                    <div class="form-row">
+                        <label class="txt">관리 아이디</label>
+                        <input type="text" name="dash_user" required>
+                    </div>
+                    <div class="form-row">
+                        <label class="txt">비밀번호</label>
+                        <input type="password" name="dash_pass" required>
+                    </div>
+                    <button type="submit" name="dash_login" class="btn-primary">로그인</button>
+                </form>
+            </div>
+        <?php else: ?>
+            <div class="panel-box">
+                <h3 style="margin-top:0;">개인 프라이버시 및 홈페이지 설정</h3>
+                <p style="font-size:0.84rem; color:var(--muted);">외부 방문자에게 금액을 가리거나 수익률만 표시하도록 설정할 수 있습니다.</p>
+                <?php if ($saveMessage): ?>
+                    <div style="padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.84rem; margin-bottom:0.9rem;">
+                        <?php echo htmlspecialchars($saveMessage, ENT_QUOTES, 'UTF-8'); ?>
+                    </div>
+                <?php endif; ?>
+                <form method="POST">
+                    <div class="form-row">
+                        <label class="txt">홈페이지 제목</label>
+                        <input type="text" name="siteTitle" value="<?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>">
+                    </div>
+                    <div class="form-row">
+                        <label class="txt">소개 문구</label>
+                        <input type="text" name="siteSubtitle" value="<?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?>">
+                    </div>
+                    <label class="check-row">
+                        <input type="checkbox" name="hideTotalSummaryAmounts" value="1" <?php echo !empty($privacy['hideTotalSummaryAmounts']) ? 'checked' : ''; ?>>
+                        <div>
+                            <strong>누적/기간별 총 손익 금액 블라인드 (수익률만 표기)</strong>
+                            <div style="font-size:0.78rem; color:var(--muted);">오늘·이번주·이번달·올해 손익에서 원(KRW) 금액을 가리고 수익률(%)만 공개합니다.</div>
+                        </div>
+                    </label>
+                    <label class="check-row">
+                        <input type="checkbox" name="hideTradeAmounts" value="1" <?php echo !empty($privacy['hideTradeAmounts']) ? 'checked' : ''; ?>>
+                        <div>
+                            <strong>개별 매매일지 금액·수량 블라인드</strong>
+                            <div style="font-size:0.78rem; color:var(--muted);">종목과 수익률(%)만 공개하고 진입가·수량·수익금은 *** 처리합니다.</div>
+                        </div>
+                    </label>
+                    <label class="check-row">
+                        <input type="checkbox" name="hideDemoTrades" value="1" <?php echo !empty($privacy['hideDemoTrades']) ? 'checked' : ''; ?>>
+                        <div>
+                            <strong>공개 화면에서 모의거래 내역 숨김</strong>
+                            <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 실전매매 기록만 표시합니다.</div>
+                        </div>
+                    </label>
+                    <label class="check-row">
+                        <input type="checkbox" name="requireLoginForAll" value="1" <?php echo !empty($privacy['requireLoginForAll']) ? 'checked' : ''; ?>>
+                        <div>
+                            <strong>매매일지 전체 비공개 (로그인 시에만 열람)</strong>
+                            <div style="font-size:0.78rem; color:var(--muted);">외부 방문자에게는 시세만 보이고 매매일지는 로그인 후에만 표시됩니다.</div>
+                        </div>
+                    </label>
+                    <button type="submit" name="save_privacy" class="btn-primary" style="margin-top:0.5rem;">프라이버시 설정 저장</button>
+                </form>
+            </div>
+        <?php endif; ?>
+    <?php elseif (!$canViewJournal): ?>
+        <div class="panel-box">
             <h3 style="margin-top:0;">비공개 매매일지</h3>
-            <p style="font-size:0.85rem; color:var(--muted);">브릿지 설치 시 설정한 Passphrase를 입력해 열람하세요.</p>
+            <p style="font-size:0.84rem; color:var(--muted);">소유자가 매매일지를 비공개로 설정했습니다. 로그인 후 열람할 수 있습니다.</p>
             <?php if ($loginError): ?>
-                <div style="color:#f87171; font-size:0.84rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
+                <div style="color:#f87171; font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
             <form method="POST">
-                <input type="password" name="unlock_passphrase" placeholder="Passphrase 입력" required>
-                <button type="submit">열람하기</button>
+                <div class="form-row">
+                    <label class="txt">관리 아이디</label>
+                    <input type="text" name="dash_user" required>
+                </div>
+                <div class="form-row">
+                    <label class="txt">비밀번호</label>
+                    <input type="password" name="dash_pass" required>
+                </div>
+                <button type="submit" name="dash_login" class="btn-primary">열람하기</button>
             </form>
         </div>
     <?php else: ?>
         <!-- Summary Cards -->
         <div class="summary-grid">
             <div class="stat-card">
-                <div class="stat-label">오늘 손익</div>
-                <div class="stat-val <?php echo ($summary['todayPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['todayPnlAmount'] ?? 0); ?></div>
+                <div class="stat-label">오늘 성과</div>
+                <?php if ($hideSummaryAmt): ?>
+                    <div class="stat-val <?php echo ($summary['todayPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
+                    <div class="stat-sub">금액 비공개</div>
+                <?php else: ?>
+                    <div class="stat-val <?php echo ($summary['todayPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['todayPnlAmount'] ?? 0); ?></div>
+                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
+                <?php endif; ?>
             </div>
             <div class="stat-card">
-                <div class="stat-label">이번 주 손익</div>
-                <div class="stat-val <?php echo ($summary['weekPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['weekPnlAmount'] ?? 0); ?></div>
+                <div class="stat-label">이번 주 성과</div>
+                <?php if ($hideSummaryAmt): ?>
+                    <div class="stat-val <?php echo ($summary['weekPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
+                    <div class="stat-sub">금액 비공개</div>
+                <?php else: ?>
+                    <div class="stat-val <?php echo ($summary['weekPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['weekPnlAmount'] ?? 0); ?></div>
+                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
+                <?php endif; ?>
             </div>
             <div class="stat-card">
-                <div class="stat-label">이번 달 손익</div>
-                <div class="stat-val <?php echo ($summary['monthPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['monthPnlAmount'] ?? 0); ?></div>
+                <div class="stat-label">이번 달 성과</div>
+                <?php if ($hideSummaryAmt): ?>
+                    <div class="stat-val <?php echo ($summary['monthPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
+                    <div class="stat-sub">금액 비공개</div>
+                <?php else: ?>
+                    <div class="stat-val <?php echo ($summary['monthPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['monthPnlAmount'] ?? 0); ?></div>
+                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
+                <?php endif; ?>
             </div>
             <div class="stat-card">
-                <div class="stat-label">올해 누적 손익</div>
-                <div class="stat-val <?php echo ($summary['yearPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['yearPnlAmount'] ?? 0); ?></div>
+                <div class="stat-label">올해 누적 성과</div>
+                <?php if ($hideSummaryAmt): ?>
+                    <div class="stat-val <?php echo ($summary['yearPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
+                    <div class="stat-sub">금액 비공개</div>
+                <?php else: ?>
+                    <div class="stat-val <?php echo ($summary['yearPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['yearPnlAmount'] ?? 0); ?></div>
+                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
+                <?php endif; ?>
             </div>
             <div class="stat-card">
                 <div class="stat-label">전체 승률 / 거래수</div>
                 <div class="stat-val"><?php echo ($summary['winRate'] ?? 0); ?>% <span style="font-size:0.85rem; color:var(--muted);">(<?php echo ($summary['totalTrades'] ?? 0); ?>건)</span></div>
+                <div class="stat-sub">총 수익률 <?php echo fmtPct($summary['totalPnlPercent'] ?? 0); ?></div>
             </div>
         </div>
 
@@ -256,7 +406,11 @@ function fmtKrw($val) {
                             <div class="journal-date"><?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?> 매매일지</div>
                             <div class="journal-meta">
                                 <span>거래 <strong><?php echo $day['tradeCount']; ?>건</strong> (<?php echo $day['winCount']; ?>승 <?php echo $day['lossCount']; ?>패 · 승률 <?php echo $day['winRate']; ?>%)</span>
-                                <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?></span>
+                                <?php if ($hideTradeAmt): ?>
+                                    <span class="<?php echo $day['avgPnlPercent'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;">평균 <?php echo fmtPct($day['avgPnlPercent']); ?></span>
+                                <?php else: ?>
+                                    <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?></span>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <div class="table-wrap" style="<?php echo $idx > 2 ? 'display:none;' : ''; ?>">
@@ -288,10 +442,10 @@ function fmtKrw($val) {
                                         <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
                                         <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
                                         <td><?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                                        <td><?php echo number_format((float) ($tr['entry_price'] ?? 0), 2); ?> → <?php echo number_format((float) ($tr['exit_price'] ?? 0), 2); ?></td>
-                                        <td><?php echo rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
-                                        <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($pnlAmt); ?></td>
-                                        <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo ($pnlPct > 0 ? '+' : '') . number_format($pnlPct, 2); ?>%</td>
+                                        <td><?php echo $hideTradeAmt ? '*** → ***' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
+                                        <td><?php echo $hideTradeAmt ? '***' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
+                                        <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '***' : fmtKrw($pnlAmt); ?></td>
+                                        <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($pnlPct); ?></td>
                                         <td style="color:var(--muted);"><?php echo htmlspecialchars((string) ($tr['exit_reason'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                                     </tr>
                                     <?php endforeach; ?>

@@ -1,5 +1,6 @@
 data/config.php
 data/config.json
+data/privacy.php
 data/nonces.json
 data/rate_limit.json
 data/trades.json

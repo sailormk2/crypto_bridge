@@ -221,7 +221,14 @@ class JournalStore
             'weekPnlAmount' => 0,
             'monthPnlAmount' => 0,
             'yearPnlAmount' => 0,
+            'todayPnlPercent' => 0,
+            'weekPnlPercent' => 0,
+            'monthPnlPercent' => 0,
+            'yearPnlPercent' => 0,
+            'totalPnlPercent' => 0,
         ];
+        $counts = ['today' => 0, 'week' => 0, 'month' => 0, 'year' => 0];
+        $pctSums = ['today' => 0.0, 'week' => 0.0, 'month' => 0.0, 'year' => 0.0, 'total' => 0.0];
 
         $byDate = [];
 
@@ -235,11 +242,12 @@ class JournalStore
             if ($isWin) $summary['winCount']++;
             else $summary['lossCount']++;
             $summary['totalPnlAmount'] += $pnlAmt;
+            $pctSums['total'] += $pnlPct;
 
-            if ($date === $todayStr) $summary['todayPnlAmount'] += $pnlAmt;
-            if ($date >= $weekStartStr) $summary['weekPnlAmount'] += $pnlAmt;
-            if (strpos($date, $monthPrefix) === 0) $summary['monthPnlAmount'] += $pnlAmt;
-            if (strpos($date, $yearPrefix) === 0) $summary['yearPnlAmount'] += $pnlAmt;
+            if ($date === $todayStr) { $summary['todayPnlAmount'] += $pnlAmt; $pctSums['today'] += $pnlPct; $counts['today']++; }
+            if ($date >= $weekStartStr) { $summary['weekPnlAmount'] += $pnlAmt; $pctSums['week'] += $pnlPct; $counts['week']++; }
+            if (strpos($date, $monthPrefix) === 0) { $summary['monthPnlAmount'] += $pnlAmt; $pctSums['month'] += $pnlPct; $counts['month']++; }
+            if (strpos($date, $yearPrefix) === 0) { $summary['yearPnlAmount'] += $pnlAmt; $pctSums['year'] += $pnlPct; $counts['year']++; }
 
             if (!isset($byDate[$date])) {
                 $byDate[$date] = [
@@ -264,7 +272,12 @@ class JournalStore
 
         if ($summary['totalTrades'] > 0) {
             $summary['winRate'] = round(($summary['winCount'] / $summary['totalTrades']) * 100, 1);
+            $summary['totalPnlPercent'] = round($pctSums['total'], 2);
         }
+        $summary['todayPnlPercent'] = round($pctSums['today'], 2);
+        $summary['weekPnlPercent'] = round($pctSums['week'], 2);
+        $summary['monthPnlPercent'] = round($pctSums['month'], 2);
+        $summary['yearPnlPercent'] = round($pctSums['year'], 2);
 
         krsort($byDate);
         $journals = [];
@@ -315,6 +328,45 @@ class JournalStore
         }
 
         return [];
+    }
+
+    public static function getPrivacySettings()
+    {
+        $defaults = [
+            'siteTitle' => 'Trading Journal & Market Board',
+            'siteSubtitle' => '실시간 주요 코인 시세와 개인 실전/모의 매매일지를 한눈에 확인합니다.',
+            'hideTotalSummaryAmounts' => false,
+            'hideTradeAmounts' => false,
+            'hideDemoTrades' => false,
+            'requireLoginForAll' => false,
+        ];
+        $path = __DIR__ . '/../data/privacy.php';
+        if (file_exists($path)) {
+            $loaded = include $path;
+            if (is_array($loaded)) {
+                return array_merge($defaults, $loaded);
+            }
+        }
+        return $defaults;
+    }
+
+    public static function savePrivacySettings($settings)
+    {
+        $path = __DIR__ . '/../data/privacy.php';
+        $clean = [
+            'siteTitle' => substr(trim((string) ($settings['siteTitle'] ?? 'Trading Journal & Market Board')), 0, 80),
+            'siteSubtitle' => substr(trim((string) ($settings['siteSubtitle'] ?? '')), 0, 160),
+            'hideTotalSummaryAmounts' => !empty($settings['hideTotalSummaryAmounts']),
+            'hideTradeAmounts' => !empty($settings['hideTradeAmounts']),
+            'hideDemoTrades' => !empty($settings['hideDemoTrades']),
+            'requireLoginForAll' => !empty($settings['requireLoginForAll']),
+        ];
+        $php = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($clean, true) . ";\n";
+        $ok = file_put_contents($path, $php, LOCK_EX) !== false;
+        if ($ok) {
+            @chmod($path, 0600);
+        }
+        return $ok;
     }
 }
 ?>
