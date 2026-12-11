@@ -1,11 +1,12 @@
 <?php
 /**
- * iPick Bridge - Trading Journal & Live Market Dashboard (v2.2)
- * - Light / Dark Theme toggle (persisted in localStorage)
+ * iPick Bridge - Trading Journal & Live Market Dashboard (v2.2.0)
+ * - Desktop Sidebar + Mobile Bottom Navigation Responsive Layout
+ * - Crypto iBot Intro Hero Banner with Inline SVG Logo
+ * - Emoji Light / Dark Theme Toggle (persisted in localStorage)
  * - Live BTC / ETH / XRP prices
- * - Interactive Cumulative & Daily PnL Chart (Canvas + Theme-aware Custom Tooltip)
- * - Real / Demo summary & daily journal board with Privacy/Blind controls
- * - 1-click Self-Updater & Upbit API Key Rotation
+ * - Interactive Cumulative & Daily PnL Chart + Theme-aware Custom Tooltips
+ * - Privacy/Blind Controls, 1-click Self-Updater & Upbit API Key Rotation
  */
 
 define('IPICK_BRIDGE', true);
@@ -80,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
 
 if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_privacy'])) {
     $nextPrivacy = [
-        'siteTitle' => $_POST['siteTitle'] ?? 'Trading Journal & Market Board',
+        'siteTitle' => $_POST['siteTitle'] ?? '크립토트레이딩 일지',
         'siteSubtitle' => $_POST['siteSubtitle'] ?? '',
         'hideTotalSummaryAmounts' => !empty($_POST['hideTotalSummaryAmounts']),
         'hideTradeAmounts' => !empty($_POST['hideTradeAmounts']),
@@ -169,7 +170,6 @@ $summary = $data['summary'] ?? [];
 $journals = $data['journals'] ?? [];
 $tickers = JournalStore::getPublicTickers();
 
-// Build chronological chart series (oldest -> newest)
 $chartSeries = [];
 $revJournals = array_reverse($journals);
 $cumAmt = 0.0;
@@ -206,27 +206,48 @@ function fmtPct($val) {
     $sign = $num > 0 ? '+' : '';
     return $sign . number_format($num, 2) . '%';
 }
+
+$logoSvg = '<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;">
+    <defs><linearGradient id="bgGradLogo" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#10b981"/><stop offset="60%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/>
+    </linearGradient></defs>
+    <rect width="100" height="100" rx="22" fill="url(#bgGradLogo)"/>
+    <rect x="1" y="1" width="98" height="98" rx="21" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+    <path d="M50 4L92 26V74L50 96L8 74V26L50 4Z" stroke="#ffffff" stroke-width="6.5" stroke-linejoin="round"/>
+    <path d="M22 62V70L32 75.5V56L22 62Z" fill="rgba(255,255,255,0.9)"/>
+    <path d="M38 48V72L56 81.5V38L38 48Z" fill="#ffffff"/>
+    <path d="M38 48L56 38L74 48L56 58L38 48Z" fill="#ffffff" opacity="0.95"/>
+    <path d="M60 32V63L72 69V25.5L60 32Z" fill="#d1fae5"/>
+    <circle cx="50" cy="18" r="6.5" fill="#ffffff"/>
+</svg>';
 ?>
 <!DOCTYPE html>
 <html lang="ko" data-theme="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title><?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?></title>
+    <script>
+        (function(){
+            var t = localStorage.getItem('ipick_bridge_theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', t);
+        })();
+    </script>
     <style>
         :root, [data-theme="dark"] {
             --bg: #0b1120;
             --bg-grad: radial-gradient(circle at top right, #172554 0%, #0b1120 48%);
+            --sidebar-bg: rgba(15, 23, 42, 0.94);
             --card: #111827;
             --card-head: rgba(30, 41, 59, 0.6);
-            --table-head: rgba(15, 23, 42, 0.6);
+            --table-head: rgba(15, 23, 42, 0.65);
             --row-hover: rgba(59, 130, 246, 0.08);
+            --hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(59, 130, 246, 0.12) 100%);
             --border: #263248;
             --text: #f1f5f9;
             --muted: #94a3b8;
             --blue: #3b82f6;
             --green: #10b981;
-            --red: #ef4444;
             --pos-text: #34d399;
             --neg-text: #f87171;
             --grid-line: rgba(148, 163, 184, 0.14);
@@ -236,17 +257,18 @@ function fmtPct($val) {
         }
         [data-theme="light"] {
             --bg: #f1f5f9;
-            --bg-grad: radial-gradient(circle at top right, #dbeafe 0%, #f1f5f9 50%);
+            --bg-grad: radial-gradient(circle at top right, #dbeafe 0%, #f1f5f9 55%);
+            --sidebar-bg: rgba(255, 255, 255, 0.96);
             --card: #ffffff;
             --card-head: #f8fafc;
             --table-head: #f1f5f9;
             --row-hover: rgba(37, 99, 235, 0.06);
+            --hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(37, 99, 235, 0.09) 100%);
             --border: #cbd5e1;
             --text: #0f172a;
             --muted: #475569;
             --blue: #2563eb;
             --green: #059669;
-            --red: #dc2626;
             --pos-text: #059669;
             --neg-text: #dc2626;
             --grid-line: rgba(100, 116, 139, 0.16);
@@ -256,64 +278,128 @@ function fmtPct($val) {
         }
         * { box-sizing: border-box; }
         body {
-            margin: 0; padding: 1.5rem 1rem 3rem;
+            margin: 0;
             background: var(--bg-grad);
             background-color: var(--bg);
             color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+            min-height: 100vh;
             transition: background-color 0.2s, color 0.2s;
         }
-        .wrap { max-width: 1120px; margin: 0 auto; }
-        .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
-        .title h1 { margin: 0; font-size: 1.4rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-        .title p { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
-        .tabs { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
-        .tab {
-            padding: 0.48rem 0.85rem; border-radius: 8px; border: 1px solid var(--border);
-            background: var(--card); color: var(--muted); text-decoration: none; font-size: 0.84rem; font-weight: 600; cursor: pointer;
-            transition: all 0.15s;
+        .app-shell { display: flex; min-height: 100vh; }
+
+        /* Desktop Sidebar */
+        .sidebar {
+            width: 248px;
+            flex-shrink: 0;
+            background: var(--sidebar-bg);
+            border-right: 1px solid var(--border);
+            padding: 1.25rem 1rem;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: sticky;
+            top: 0;
+            height: 100vh;
         }
-        .tab:hover { border-color: var(--blue); color: var(--text); }
-        .tab.active { background: var(--blue); border-color: var(--blue); color: #fff; }
-        .admin-pill { font-size: 0.72rem; padding: 0.2rem 0.5rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--pos-text); border: 1px solid rgba(16, 185, 129, 0.35); }
-        .ticker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
-        .ticker-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem 1.1rem; display: flex; justify-content: space-between; align-items: center; }
+        .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 1.5rem; }
+        .brand-left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+        .logo-box { width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; overflow: hidden; }
+        .brand-name { font-weight: 800; font-size: 0.98rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .brand-sub { font-size: 0.72rem; color: var(--muted); }
+        .theme-emoji-btn {
+            width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border);
+            background: var(--card); color: var(--text); font-size: 1.1rem; cursor: pointer;
+            display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+            transition: transform 0.15s, border-color 0.15s;
+        }
+        .theme-emoji-btn:hover { transform: scale(1.06); border-color: var(--blue); }
+        .nav-list { display: flex; flex-direction: column; gap: 0.35rem; }
+        .nav-item {
+            display: flex; align-items: center; gap: 0.65rem;
+            padding: 0.65rem 0.85rem; border-radius: 10px;
+            border: 1px solid transparent; background: transparent;
+            color: var(--muted); text-decoration: none; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+            width: 100%; text-align: left; transition: all 0.15s;
+        }
+        .nav-item:hover { background: var(--row-hover); color: var(--text); }
+        .nav-item.active { background: var(--blue); color: #fff; }
+        .sidebar-foot { font-size: 0.75rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.85rem; }
+
+        /* Mobile Topbar & Bottom Nav */
+        .mobile-topbar { display: none; }
+        .mobile-bottom-nav { display: none; }
+
+        /* Main Content */
+        .main-content { flex: 1; min-width: 0; padding: 1.5rem 1.75rem 3rem; max-width: 1180px; margin: 0 auto; width: 100%; }
+
+        /* Intro Hero Banner */
+        .hero-card {
+            background: var(--hero-bg);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1.35rem 1.5rem;
+            margin-bottom: 1.25rem;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+        .hero-left { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+        .hero-logo { width: 54px; height: 54px; flex-shrink: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 20px rgba(16, 185, 129, 0.25); }
+        .hero-badge { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--pos-text); margin-bottom: 0.3rem; }
+        .hero-title { margin: 0; font-size: 1.32rem; font-weight: 800; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+        .hero-desc { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
+        .hero-pills { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+        .hero-pill { font-size: 0.76rem; padding: 0.35rem 0.65rem; border-radius: 8px; background: var(--card); border: 1px solid var(--border); color: var(--muted); font-weight: 600; }
+
+        .admin-pill { font-size: 0.72rem; padding: 0.18rem 0.5rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--pos-text); border: 1px solid rgba(16, 185, 129, 0.35); }
+        .ticker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
+        .ticker-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem 1.1rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
         .ticker-name { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
-        .ticker-price { font-size: 1.2rem; font-weight: 700; margin-top: 0.2rem; }
-        .ticker-chg { font-size: 0.85rem; font-weight: 700; padding: 0.25rem 0.55rem; border-radius: 6px; }
+        .ticker-price { font-size: 1.18rem; font-weight: 700; margin-top: 0.2rem; }
+        .ticker-chg { font-size: 0.82rem; font-weight: 700; padding: 0.25rem 0.55rem; border-radius: 6px; white-space: nowrap; }
         .up { color: var(--pos-text); background: rgba(16, 185, 129, 0.12); }
         .down { color: var(--neg-text); background: rgba(239, 68, 68, 0.12); }
-        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
+
+        .summary-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
         .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
         .stat-label { font-size: 0.78rem; color: var(--muted); }
-        .stat-val { font-size: 1.2rem; font-weight: 700; margin-top: 0.35rem; }
-        .stat-sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.25rem; }
+        .stat-val { font-size: 1.15rem; font-weight: 700; margin-top: 0.35rem; }
+        .stat-sub { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
         .pos { color: var(--pos-text); }
         .neg { color: var(--neg-text); }
-        .chart-card {
-            background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-            padding: 1rem 1.2rem; margin-bottom: 1.25rem;
-        }
+
+        .chart-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1.25rem; }
         .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
         .chart-title { font-size: 0.98rem; font-weight: 700; }
         .chart-sub { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }
+        .tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+        .tab {
+            padding: 0.42rem 0.85rem; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--card); color: var(--muted); text-decoration: none; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+        }
+        .tab.active { background: var(--blue); border-color: var(--blue); color: #fff; }
         .chart-wrap { position: relative; width: 100%; height: 230px; }
         canvas#pnlChart { width: 100%; height: 100%; display: block; cursor: crosshair; }
+
         .journal-list { display: flex; flex-direction: column; gap: 1rem; }
         .journal-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-        .journal-head { padding: 1rem 1.2rem; background: var(--card-head); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
-        .journal-date { font-size: 1.02rem; font-weight: 700; }
-        .journal-meta { display: flex; gap: 0.9rem; align-items: center; font-size: 0.85rem; color: var(--muted); flex-wrap: wrap; }
+        .journal-head { padding: 0.95rem 1.2rem; background: var(--card-head); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
+        .journal-date { font-size: 1rem; font-weight: 700; }
+        .journal-meta { display: flex; gap: 0.85rem; align-items: center; font-size: 0.84rem; color: var(--muted); flex-wrap: wrap; }
         .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-        th, td { padding: 0.7rem 0.9rem; text-align: left; border-top: 1px solid var(--border); white-space: nowrap; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+        th, td { padding: 0.68rem 0.85rem; text-align: left; border-top: 1px solid var(--border); white-space: nowrap; }
         th { color: var(--muted); font-weight: 600; background: var(--table-head); }
         tbody tr { transition: background-color 0.12s; }
         tbody tr:hover { background: var(--row-hover); }
-        .badge { display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
+        .badge { display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
         .badge-real { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
         .badge-demo { background: rgba(245, 158, 11, 0.18); color: #d97706; }
-        .panel-box { max-width: 560px; margin: 1.5rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+
+        .panel-box { max-width: 560px; margin: 1rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
         .form-row { margin-bottom: 0.9rem; }
         .form-row label.txt { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.3rem; font-weight: 600; }
         .form-row input[type="text"], .form-row input[type="password"] {
@@ -323,96 +409,293 @@ function fmtPct($val) {
         .check-row input { margin-top: 0.2rem; }
         .btn-primary { width: 100%; padding: 0.7rem; border-radius: 8px; border: none; background: var(--blue); color: #fff; font-weight: 700; cursor: pointer; }
         .empty { background: var(--card); border: 1px dashed var(--border); border-radius: 12px; padding: 2.5rem 1rem; text-align: center; color: var(--muted); }
-        /* Custom Theme-Aware Floating Tooltip */
+
         #customTooltip {
-            position: fixed;
-            pointer-events: none;
-            z-index: 9999;
-            display: none;
-            min-width: 190px;
-            max-width: 280px;
-            padding: 0.65rem 0.8rem;
-            border-radius: 10px;
-            background: var(--tooltip-bg);
-            border: 1px solid var(--tooltip-border);
-            box-shadow: var(--tooltip-shadow);
-            color: var(--text);
-            font-size: 0.78rem;
-            line-height: 1.45;
-            backdrop-filter: blur(8px);
+            position: fixed; pointer-events: none; z-index: 9999; display: none;
+            min-width: 190px; max-width: 280px; padding: 0.65rem 0.8rem; border-radius: 10px;
+            background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); box-shadow: var(--tooltip-shadow);
+            color: var(--text); font-size: 0.78rem; line-height: 1.45; backdrop-filter: blur(8px);
         }
         #customTooltip .tt-title { font-weight: 700; font-size: 0.84rem; margin-bottom: 0.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
         #customTooltip .tt-row { display: flex; justify-content: space-between; gap: 0.75rem; }
         #customTooltip .tt-lbl { color: var(--muted); }
+
+        @media (max-width: 1024px) {
+            .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 768px) {
+            .sidebar { display: none; }
+            .app-shell { flex-direction: column; }
+            .mobile-topbar {
+                display: flex; align-items: center; justify-content: space-between;
+                padding: 0.75rem 1rem; background: var(--sidebar-bg);
+                border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 40;
+                backdrop-filter: blur(10px);
+            }
+            .main-content { padding: 1rem 0.85rem 5.5rem; }
+            .ticker-grid { grid-template-columns: 1fr; gap: 0.65rem; }
+            .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+            .hero-card { padding: 1rem; }
+            .hero-title { font-size: 1.1rem; }
+            .chart-wrap { height: 195px; }
+            .mobile-bottom-nav {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+                background: var(--sidebar-bg);
+                border-top: 1px solid var(--border);
+                padding: 0.4rem 0.35rem calc(0.45rem + env(safe-area-inset-bottom));
+                backdrop-filter: blur(12px);
+            }
+            .m-nav-btn {
+                display: flex; flex-direction: column; align-items: center; justify-content: center;
+                gap: 0.15rem; padding: 0.35rem 0.2rem; border-radius: 8px;
+                color: var(--muted); text-decoration: none; font-size: 0.72rem; font-weight: 600;
+            }
+            .m-nav-btn.active { color: var(--blue); background: rgba(59, 130, 246, 0.12); }
+            .m-nav-icon { font-size: 1.05rem; line-height: 1; }
+        }
     </style>
 </head>
 <body>
 <div id="customTooltip"></div>
-<div class="wrap">
-    <div class="topbar">
-        <div class="title">
-            <h1>
-                <?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>
-                <?php if ($isLoggedIn): ?>
-                    <span class="admin-pill"><?php echo $previewPublic ? '공개 화면 미리보기' : '관리자 로그인됨'; ?></span>
-                <?php endif; ?>
-            </h1>
-            <p><?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
-        </div>
-        <div class="tabs">
-            <button type="button" id="themeToggleBtn" class="tab" title="라이트/다크 테마 전환">라이트 모드</button>
-            <a href="?mode=all" class="tab <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">전체 내역</a>
-            <a href="?mode=real" class="tab <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">실전매매</a>
-            <?php if (!$hideDemo): ?>
-                <a href="?mode=demo" class="tab <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">모의거래</a>
-            <?php endif; ?>
-            <?php if ($isLoggedIn): ?>
-                <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="tab">
-                    <?php echo $previewPublic ? '내 금액 보기' : '공개화면 미리보기'; ?>
-                </a>
-                <a href="?settings=1" class="tab <?php echo $showSettings ? 'active' : ''; ?>">개인 설정</a>
-                <form method="POST" style="margin:0;">
-                    <button type="submit" name="logout" value="1" class="tab">로그아웃</button>
-                </form>
-            <?php else: ?>
-                <a href="?settings=1" class="tab <?php echo $showSettings ? 'active' : ''; ?>">설정</a>
-            <?php endif; ?>
-        </div>
-    </div>
 
-    <!-- Live BTC / ETH / XRP Ticker -->
-    <div class="ticker-grid" id="tickerGrid">
-        <?php
-        $names = ['KRW-BTC' => '비트코인 (BTC)', 'KRW-ETH' => '이더리움 (ETH)', 'KRW-XRP' => '리플 (XRP)'];
-        $tickerMap = [];
-        foreach ($tickers as $tk) { $tickerMap[$tk['market']] = $tk; }
-        foreach ($names as $mkt => $label):
-            $tk = $tickerMap[$mkt] ?? null;
-            $price = $tk ? number_format((float) $tk['trade_price']) . '원' : '-';
-            $rate = $tk ? round(((float) $tk['signed_change_rate']) * 100, 2) : 0;
-            $cls = $rate >= 0 ? 'up' : 'down';
-            $sign = $rate > 0 ? '+' : '';
-        ?>
-        <div class="ticker-card" data-market="<?php echo $mkt; ?>">
-            <div>
-                <div class="ticker-name"><?php echo $label; ?></div>
-                <div class="ticker-price"><?php echo $price; ?></div>
+<div class="app-shell">
+    <!-- Desktop Left Sidebar -->
+    <aside class="sidebar">
+        <div>
+            <div class="brand-row">
+                <div class="brand-left">
+                    <div class="logo-box"><?php echo $logoSvg; ?></div>
+                    <div style="min-width:0;">
+                        <div class="brand-name">크립토아이봇</div>
+                        <div class="brand-sub">Trading Bridge</div>
+                    </div>
+                </div>
+                <button type="button" class="theme-emoji-btn js-theme-toggle" title="라이트/다크 테마 전환">☀️</button>
             </div>
-            <div class="ticker-chg <?php echo $cls; ?>"><?php echo $sign . number_format($rate, 2); ?>%</div>
-        </div>
-        <?php endforeach; ?>
-    </div>
 
-    <?php if ($showSettings): ?>
-        <?php if (!$isLoggedIn): ?>
+            <nav class="nav-list">
+                <a href="?mode=all" class="nav-item <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">📊 전체 내역</a>
+                <a href="?mode=real" class="nav-item <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">💎 실전매매</a>
+                <?php if (!$hideDemo): ?>
+                    <a href="?mode=demo" class="nav-item <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">🧪 모의거래</a>
+                <?php endif; ?>
+                <?php if ($isLoggedIn): ?>
+                    <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="nav-item">
+                        <?php echo $previewPublic ? '💰 내 금액 보기' : '👁️ 공개화면 미리보기'; ?>
+                    </a>
+                    <a href="?settings=1" class="nav-item <?php echo $showSettings ? 'active' : ''; ?>">⚙️ 개인 설정</a>
+                    <form method="POST" style="margin:0;">
+                        <button type="submit" name="logout" value="1" class="nav-item">🚪 로그아웃</button>
+                    </form>
+                <?php else: ?>
+                    <a href="?settings=1" class="nav-item <?php echo $showSettings ? 'active' : ''; ?>">⚙️ 설정</a>
+                <?php endif; ?>
+            </nav>
+        </div>
+        <div class="sidebar-foot">
+            Crypto iBot Bridge v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>
+        </div>
+    </aside>
+
+    <!-- Mobile Sticky Topbar -->
+    <header class="mobile-topbar">
+        <div class="brand-left">
+            <div class="logo-box" style="width:32px;height:32px;"><?php echo $logoSvg; ?></div>
+            <div>
+                <div class="brand-name" style="font-size:0.92rem;">크립토아이봇 일지</div>
+                <div class="brand-sub" style="font-size:0.68rem;">Trading History</div>
+            </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:0.45rem;">
+            <?php if ($isLoggedIn): ?>
+                <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="tab" style="padding:0.35rem 0.6rem;font-size:0.74rem;">
+                    <?php echo $previewPublic ? '💰 내 금액' : '👁️ 미리보기'; ?>
+                </a>
+            <?php endif; ?>
+            <button type="button" class="theme-emoji-btn js-theme-toggle" style="width:34px;height:34px;" title="라이트/다크 테마 전환">☀️</button>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Intro Hero Banner -->
+        <section class="hero-card">
+            <div class="hero-left">
+                <div class="hero-logo"><?php echo $logoSvg; ?></div>
+                <div style="min-width:0;">
+                    <div class="hero-badge">CRYPTO iBOT · TRADING HISTORY</div>
+                    <h1 class="hero-title">
+                        <?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>
+                        <?php if ($isLoggedIn): ?>
+                            <span class="admin-pill"><?php echo $previewPublic ? '공개 미리보기' : '관리자'; ?></span>
+                        <?php endif; ?>
+                    </h1>
+                    <p class="hero-desc"><?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
+                </div>
+            </div>
+            <div class="hero-pills">
+                <span class="hero-pill">📈 실시간 시세 연동</span>
+                <span class="hero-pill">📒 실전·모의 통합 일지</span>
+            </div>
+        </section>
+
+        <!-- Live BTC / ETH / XRP Ticker -->
+        <div class="ticker-grid" id="tickerGrid">
+            <?php
+            $names = ['KRW-BTC' => '비트코인 (BTC)', 'KRW-ETH' => '이더리움 (ETH)', 'KRW-XRP' => '리플 (XRP)'];
+            $tickerMap = [];
+            foreach ($tickers as $tk) { $tickerMap[$tk['market']] = $tk; }
+            foreach ($names as $mkt => $label):
+                $tk = $tickerMap[$mkt] ?? null;
+                $price = $tk ? number_format((float) $tk['trade_price']) . '원' : '-';
+                $rate = $tk ? round(((float) $tk['signed_change_rate']) * 100, 2) : 0;
+                $cls = $rate >= 0 ? 'up' : 'down';
+                $sign = $rate > 0 ? '+' : '';
+            ?>
+            <div class="ticker-card" data-market="<?php echo $mkt; ?>">
+                <div>
+                    <div class="ticker-name"><?php echo $label; ?></div>
+                    <div class="ticker-price"><?php echo $price; ?></div>
+                </div>
+                <div class="ticker-chg <?php echo $cls; ?>"><?php echo $sign . number_format($rate, 2); ?>%</div>
+            </div>
+            <?php endforeach; ?>
+        </div>
+
+        <?php if ($showSettings): ?>
+            <?php if (!$isLoggedIn): ?>
+                <div class="panel-box">
+                    <h3 style="margin-top:0;">대시보드 관리자 로그인</h3>
+                    <p style="font-size:0.84rem; color:var(--muted);">브릿지 설치 시 지정한 관리 아이디와 비밀번호를 입력하세요.</p>
+                    <?php if ($loginError): ?>
+                        <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
+                    <?php endif; ?>
+                    <form method="POST">
+                        <input type="hidden" name="redirect_settings" value="1">
+                        <div class="form-row">
+                            <label class="txt">관리 아이디</label>
+                            <input type="text" name="dash_user" required>
+                        </div>
+                        <div class="form-row">
+                            <label class="txt">비밀번호</label>
+                            <input type="password" name="dash_pass" required>
+                        </div>
+                        <button type="submit" name="dash_login" class="btn-primary">로그인</button>
+                    </form>
+                </div>
+            <?php else: ?>
+                <div class="panel-box">
+                    <h3 style="margin-top:0;">개인 프라이버시 및 홈페이지 설정</h3>
+                    <p style="font-size:0.84rem; color:var(--muted);">외부 방문자에게 금액을 가리거나 수익률만 표시하도록 설정할 수 있습니다.</p>
+                    <?php if ($saveMessage): ?>
+                        <div style="padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.84rem; margin-bottom:0.9rem;">
+                            <?php echo htmlspecialchars($saveMessage, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+                    <form method="POST">
+                        <div class="form-row">
+                            <label class="txt">홈페이지 제목</label>
+                            <input type="text" name="siteTitle" value="<?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>">
+                        </div>
+                        <div class="form-row">
+                            <label class="txt">소개 문구</label>
+                            <input type="text" name="siteSubtitle" value="<?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?>">
+                        </div>
+                        <label class="check-row">
+                            <input type="checkbox" name="hideTotalSummaryAmounts" value="1" <?php echo !empty($privacy['hideTotalSummaryAmounts']) ? 'checked' : ''; ?>>
+                            <div>
+                                <strong>누적/기간별 총 손익 금액 블라인드 (수익률만 표기)</strong>
+                                <div style="font-size:0.78rem; color:var(--muted);">오늘·이번주·이번달·올해 손익에서 원(KRW) 금액을 가리고 수익률(%)만 공개합니다.</div>
+                            </div>
+                        </label>
+                        <label class="check-row">
+                            <input type="checkbox" name="hideTradeAmounts" value="1" <?php echo !empty($privacy['hideTradeAmounts']) ? 'checked' : ''; ?>>
+                            <div>
+                                <strong>개별 매매일지 금액·수량 블라인드</strong>
+                                <div style="font-size:0.78rem; color:var(--muted);">종목과 수익률(%)만 공개하고 진입가·수량·수익금은 *** 처리합니다.</div>
+                            </div>
+                        </label>
+                        <label class="check-row">
+                            <input type="checkbox" name="hideDemoTrades" value="1" <?php echo !empty($privacy['hideDemoTrades']) ? 'checked' : ''; ?>>
+                            <div>
+                                <strong>공개 화면에서 모의거래 내역 숨김</strong>
+                                <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 실전매매 기록만 표시합니다.</div>
+                            </div>
+                        </label>
+                        <label class="check-row">
+                            <input type="checkbox" name="requireLoginForAll" value="1" <?php echo !empty($privacy['requireLoginForAll']) ? 'checked' : ''; ?>>
+                            <div>
+                                <strong>매매일지 전체 비공개 (로그인 시에만 열람)</strong>
+                                <div style="font-size:0.78rem; color:var(--muted);">외부 방문자에게는 시세만 보이고 매매일지는 로그인 후에만 표시됩니다.</div>
+                            </div>
+                        </label>
+                        <button type="submit" name="save_privacy" class="btn-primary" style="margin-top:0.5rem;">프라이버시 설정 저장</button>
+                    </form>
+
+                    <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                        <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>)</h4>
+                        <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
+                            GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
+                        </p>
+                        <?php if ($updateMessage): ?>
+                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
+                                <?php echo htmlspecialchars($updateMessage, ENT_QUOTES, 'UTF-8'); ?>
+                            </div>
+                        <?php endif; ?>
+                        <?php if ($updateError): ?>
+                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
+                                <?php echo htmlspecialchars($updateError, ENT_QUOTES, 'UTF-8'); ?>
+                            </div>
+                        <?php endif; ?>
+                        <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                            <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
+                            <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
+                        </form>
+                    </div>
+
+                    <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                        <h4 style="margin:0 0 0.4rem;">Upbit API 키 갱신 (만료·재발급 시)</h4>
+                        <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
+                            기존 Bridge 연결키와 매매일지는 그대로 유지한 채 업비트 API 키만 새로 암호화해 교체합니다.
+                        </p>
+                        <?php if ($keyUpdateMessage): ?>
+                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
+                                <?php echo htmlspecialchars($keyUpdateMessage, ENT_QUOTES, 'UTF-8'); ?>
+                            </div>
+                        <?php endif; ?>
+                        <?php if ($keyUpdateError): ?>
+                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
+                                <?php echo htmlspecialchars($keyUpdateError, ENT_QUOTES, 'UTF-8'); ?>
+                            </div>
+                        <?php endif; ?>
+                        <form method="POST">
+                            <div class="form-row">
+                                <label class="txt">기존 복호화 암호 (Passphrase)</label>
+                                <input type="password" name="key_passphrase" placeholder="설치 시 지정한 Passphrase" required>
+                            </div>
+                            <div class="form-row">
+                                <label class="txt">새 Upbit Access Key</label>
+                                <input type="text" name="new_upbit_key" placeholder="새 Access Key" required>
+                            </div>
+                            <div class="form-row">
+                                <label class="txt">새 Upbit Secret Key</label>
+                                <input type="password" name="new_upbit_secret" placeholder="새 Secret Key" required>
+                            </div>
+                            <button type="submit" name="update_upbit_keys" value="1" class="btn-primary">Upbit API 키 교체 저장</button>
+                        </form>
+                    </div>
+                </div>
+            <?php endif; ?>
+        <?php elseif (!$canViewJournal): ?>
             <div class="panel-box">
-                <h3 style="margin-top:0;">대시보드 관리자 로그인</h3>
-                <p style="font-size:0.84rem; color:var(--muted);">브릿지 설치 시 지정한 관리 아이디와 비밀번호를 입력하세요.</p>
+                <h3 style="margin-top:0;">비공개 매매일지</h3>
+                <p style="font-size:0.84rem; color:var(--muted);">소유자가 매매일지를 비공개로 설정했습니다. 로그인 후 열람할 수 있습니다.</p>
                 <?php if ($loginError): ?>
                     <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
                 <?php endif; ?>
                 <form method="POST">
-                    <input type="hidden" name="redirect_settings" value="1">
                     <div class="form-row">
                         <label class="txt">관리 아이디</label>
                         <input type="text" name="dash_user" required>
@@ -421,372 +704,186 @@ function fmtPct($val) {
                         <label class="txt">비밀번호</label>
                         <input type="password" name="dash_pass" required>
                     </div>
-                    <button type="submit" name="dash_login" class="btn-primary">로그인</button>
+                    <button type="submit" name="dash_login" class="btn-primary">열람하기</button>
                 </form>
             </div>
         <?php else: ?>
-            <div class="panel-box">
-                <h3 style="margin-top:0;">개인 프라이버시 및 홈페이지 설정</h3>
-                <p style="font-size:0.84rem; color:var(--muted);">외부 방문자에게 금액을 가리거나 수익률만 표시하도록 설정할 수 있습니다.</p>
-                <?php if ($saveMessage): ?>
-                    <div style="padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.84rem; margin-bottom:0.9rem;">
-                        <?php echo htmlspecialchars($saveMessage, ENT_QUOTES, 'UTF-8'); ?>
+            <!-- Summary Cards -->
+            <div class="summary-grid">
+                <div class="stat-card">
+                    <div class="stat-label">오늘 성과</div>
+                    <?php if ($hideSummaryAmt): ?>
+                        <div class="stat-val <?php echo ($summary['todayPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
+                        <div class="stat-sub">금액 비공개</div>
+                    <?php else: ?>
+                        <div class="stat-val <?php echo ($summary['todayPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['todayPnlAmount'] ?? 0); ?></div>
+                        <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
+                    <?php endif; ?>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">이번 주 성과</div>
+                    <?php if ($hideSummaryAmt): ?>
+                        <div class="stat-val <?php echo ($summary['weekPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
+                        <div class="stat-sub">금액 비공개</div>
+                    <?php else: ?>
+                        <div class="stat-val <?php echo ($summary['weekPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['weekPnlAmount'] ?? 0); ?></div>
+                        <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
+                    <?php endif; ?>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">이번 달 성과</div>
+                    <?php if ($hideSummaryAmt): ?>
+                        <div class="stat-val <?php echo ($summary['monthPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
+                        <div class="stat-sub">금액 비공개</div>
+                    <?php else: ?>
+                        <div class="stat-val <?php echo ($summary['monthPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['monthPnlAmount'] ?? 0); ?></div>
+                        <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
+                    <?php endif; ?>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">올해 누적 성과</div>
+                    <?php if ($hideSummaryAmt): ?>
+                        <div class="stat-val <?php echo ($summary['yearPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
+                        <div class="stat-sub">금액 비공개</div>
+                    <?php else: ?>
+                        <div class="stat-val <?php echo ($summary['yearPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['yearPnlAmount'] ?? 0); ?></div>
+                        <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
+                    <?php endif; ?>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">전체 승률 / 거래수</div>
+                    <div class="stat-val"><?php echo ($summary['winRate'] ?? 0); ?>% <span style="font-size:0.85rem; color:var(--muted);">(<?php echo ($summary['totalTrades'] ?? 0); ?>건)</span></div>
+                    <div class="stat-sub">총 수익률 <?php echo fmtPct($summary['totalPnlPercent'] ?? 0); ?></div>
+                </div>
+            </div>
+
+            <!-- Visual PnL / Equity Curve Chart -->
+            <div class="chart-card">
+                <div class="chart-head">
+                    <div>
+                        <div class="chart-title">수익률 · 자산 변화 그래프</div>
+                        <div class="chart-sub">그래프 위에 마우스를 올리면 일자별 상세 수치와 승률을 확인할 수 있습니다.</div>
                     </div>
-                <?php endif; ?>
-                <form method="POST">
-                    <div class="form-row">
-                        <label class="txt">홈페이지 제목</label>
-                        <input type="text" name="siteTitle" value="<?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>">
+                    <div class="tabs">
+                        <button type="button" class="tab active" data-chart-mode="cum">누적 추이</button>
+                        <button type="button" class="tab" data-chart-mode="daily">일별 손익</button>
                     </div>
-                    <div class="form-row">
-                        <label class="txt">소개 문구</label>
-                        <input type="text" name="siteSubtitle" value="<?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?>">
-                    </div>
-                    <label class="check-row">
-                        <input type="checkbox" name="hideTotalSummaryAmounts" value="1" <?php echo !empty($privacy['hideTotalSummaryAmounts']) ? 'checked' : ''; ?>>
-                        <div>
-                            <strong>누적/기간별 총 손익 금액 블라인드 (수익률만 표기)</strong>
-                            <div style="font-size:0.78rem; color:var(--muted);">오늘·이번주·이번달·올해 손익에서 원(KRW) 금액을 가리고 수익률(%)만 공개합니다.</div>
-                        </div>
-                    </label>
-                    <label class="check-row">
-                        <input type="checkbox" name="hideTradeAmounts" value="1" <?php echo !empty($privacy['hideTradeAmounts']) ? 'checked' : ''; ?>>
-                        <div>
-                            <strong>개별 매매일지 금액·수량 블라인드</strong>
-                            <div style="font-size:0.78rem; color:var(--muted);">종목과 수익률(%)만 공개하고 진입가·수량·수익금은 *** 처리합니다.</div>
-                        </div>
-                    </label>
-                    <label class="check-row">
-                        <input type="checkbox" name="hideDemoTrades" value="1" <?php echo !empty($privacy['hideDemoTrades']) ? 'checked' : ''; ?>>
-                        <div>
-                            <strong>공개 화면에서 모의거래 내역 숨김</strong>
-                            <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 실전매매 기록만 표시합니다.</div>
-                        </div>
-                    </label>
-                    <label class="check-row">
-                        <input type="checkbox" name="requireLoginForAll" value="1" <?php echo !empty($privacy['requireLoginForAll']) ? 'checked' : ''; ?>>
-                        <div>
-                            <strong>매매일지 전체 비공개 (로그인 시에만 열람)</strong>
-                            <div style="font-size:0.78rem; color:var(--muted);">외부 방문자에게는 시세만 보이고 매매일지는 로그인 후에만 표시됩니다.</div>
-                        </div>
-                    </label>
-                    <button type="submit" name="save_privacy" class="btn-primary" style="margin-top:0.5rem;">프라이버시 설정 저장</button>
-                </form>
+                </div>
+                <div class="chart-wrap">
+                    <canvas id="pnlChart"></canvas>
+                </div>
+            </div>
 
-                <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
-                    <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>)</h4>
-                    <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
-                        GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
-                    </p>
-                    <?php if ($updateMessage): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                            <?php echo htmlspecialchars($updateMessage, ENT_QUOTES, 'UTF-8'); ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if ($updateError): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                            <?php echo htmlspecialchars($updateError, ENT_QUOTES, 'UTF-8'); ?>
-                        </div>
-                    <?php endif; ?>
-                    <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
-                        <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
-                        <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
-                    </form>
+            <!-- Daily Journal Board -->
+            <?php if (empty($journals)): ?>
+                <div class="empty">
+                    <h3 style="margin:0 0 0.4rem;">아직 기록된 매매일지가 없습니다.</h3>
+                    <p style="margin:0; font-size:0.86rem;">아이봇에서 실전매매 또는 모의거래가 체결·청산되면 이 게시판에 일별 리포트와 상세 내역이 자동 기록됩니다.</p>
                 </div>
-
-                <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
-                    <h4 style="margin:0 0 0.4rem;">Upbit API 키 갱신 (만료·재발급 시)</h4>
-                    <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
-                        기존 Bridge 연결키와 매매일지는 그대로 유지한 채 업비트 API 키만 새로 암호화해 교체합니다.
-                    </p>
-                    <?php if ($keyUpdateMessage): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                            <?php echo htmlspecialchars($keyUpdateMessage, ENT_QUOTES, 'UTF-8'); ?>
-                        </div>
-                    <?php endif; ?>
-                    <?php if ($keyUpdateError): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                            <?php echo htmlspecialchars($keyUpdateError, ENT_QUOTES, 'UTF-8'); ?>
-                        </div>
-                    <?php endif; ?>
-                    <form method="POST">
-                        <div class="form-row">
-                            <label class="txt">기존 복호화 암호 (Passphrase)</label>
-                            <input type="password" name="key_passphrase" placeholder="설치 시 지정한 Passphrase" required>
-                        </div>
-                        <div class="form-row">
-                            <label class="txt">새 Upbit Access Key</label>
-                            <input type="text" name="new_upbit_key" placeholder="새 Access Key" required>
-                        </div>
-                        <div class="form-row">
-                            <label class="txt">새 Upbit Secret Key</label>
-                            <input type="password" name="new_upbit_secret" placeholder="새 Secret Key" required>
-                        </div>
-                        <button type="submit" name="update_upbit_keys" value="1" class="btn-primary">Upbit API 키 교체 저장</button>
-                    </form>
-                </div>
-            </div>
-        <?php endif; ?>
-    <?php elseif (!$canViewJournal): ?>
-        <div class="panel-box">
-            <h3 style="margin-top:0;">비공개 매매일지</h3>
-            <p style="font-size:0.84rem; color:var(--muted);">소유자가 매매일지를 비공개로 설정했습니다. 로그인 후 열람할 수 있습니다.</p>
-            <?php if ($loginError): ?>
-                <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
-            <?php endif; ?>
-            <form method="POST">
-                <div class="form-row">
-                    <label class="txt">관리 아이디</label>
-                    <input type="text" name="dash_user" required>
-                </div>
-                <div class="form-row">
-                    <label class="txt">비밀번호</label>
-                    <input type="password" name="dash_pass" required>
-                </div>
-                <button type="submit" name="dash_login" class="btn-primary">열람하기</button>
-            </form>
-        </div>
-    <?php else: ?>
-        <!-- Summary Cards -->
-        <div class="summary-grid">
-            <div class="stat-card">
-                <div class="stat-label">오늘 성과</div>
-                <?php if ($hideSummaryAmt): ?>
-                    <div class="stat-val <?php echo ($summary['todayPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
-                    <div class="stat-sub">금액 비공개</div>
-                <?php else: ?>
-                    <div class="stat-val <?php echo ($summary['todayPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['todayPnlAmount'] ?? 0); ?></div>
-                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
-                <?php endif; ?>
-            </div>
-            <div class="stat-card">
-                <div class="stat-label">이번 주 성과</div>
-                <?php if ($hideSummaryAmt): ?>
-                    <div class="stat-val <?php echo ($summary['weekPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
-                    <div class="stat-sub">금액 비공개</div>
-                <?php else: ?>
-                    <div class="stat-val <?php echo ($summary['weekPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['weekPnlAmount'] ?? 0); ?></div>
-                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
-                <?php endif; ?>
-            </div>
-            <div class="stat-card">
-                <div class="stat-label">이번 달 성과</div>
-                <?php if ($hideSummaryAmt): ?>
-                    <div class="stat-val <?php echo ($summary['monthPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
-                    <div class="stat-sub">금액 비공개</div>
-                <?php else: ?>
-                    <div class="stat-val <?php echo ($summary['monthPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['monthPnlAmount'] ?? 0); ?></div>
-                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
-                <?php endif; ?>
-            </div>
-            <div class="stat-card">
-                <div class="stat-label">올해 누적 성과</div>
-                <?php if ($hideSummaryAmt): ?>
-                    <div class="stat-val <?php echo ($summary['yearPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
-                    <div class="stat-sub">금액 비공개</div>
-                <?php else: ?>
-                    <div class="stat-val <?php echo ($summary['yearPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['yearPnlAmount'] ?? 0); ?></div>
-                    <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
-                <?php endif; ?>
-            </div>
-            <div class="stat-card">
-                <div class="stat-label">전체 승률 / 거래수</div>
-                <div class="stat-val"><?php echo ($summary['winRate'] ?? 0); ?>% <span style="font-size:0.85rem; color:var(--muted);">(<?php echo ($summary['totalTrades'] ?? 0); ?>건)</span></div>
-                <div class="stat-sub">총 수익률 <?php echo fmtPct($summary['totalPnlPercent'] ?? 0); ?></div>
-            </div>
-        </div>
-
-        <!-- Visual PnL / Equity Curve Chart -->
-        <div class="chart-card">
-            <div class="chart-head">
-                <div>
-                    <div class="chart-title">수익률 · 자산 변화 그래프</div>
-                    <div class="chart-sub">그래프 위에 마우스를 올리면 일자별 상세 수치와 승률을 확인할 수 있습니다.</div>
-                </div>
-                <div class="tabs">
-                    <button type="button" class="tab active" data-chart-mode="cum">누적 추이</button>
-                    <button type="button" class="tab" data-chart-mode="daily">일별 손익</button>
-                </div>
-            </div>
-            <div class="chart-wrap">
-                <canvas id="pnlChart"></canvas>
-            </div>
-        </div>
-
-        <!-- Daily Journal Board -->
-        <?php if (empty($journals)): ?>
-            <div class="empty">
-                <h3 style="margin:0 0 0.4rem;">아직 기록된 매매일지가 없습니다.</h3>
-                <p style="margin:0; font-size:0.86rem;">아이봇에서 실전매매 또는 모의거래가 체결·청산되면 이 게시판에 일별 리포트와 상세 내역이 자동 기록됩니다.</p>
-            </div>
-        <?php else: ?>
-            <div class="journal-list">
-                <?php foreach ($journals as $idx => $day): ?>
-                    <div class="journal-card">
-                        <div class="journal-head" onclick="const el = this.nextElementSibling; el.style.display = el.style.display === 'none' ? 'block' : 'none';">
-                            <div class="journal-date"><?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?> 매매일지</div>
-                            <div class="journal-meta">
-                                <span>거래 <strong><?php echo $day['tradeCount']; ?>건</strong> (<?php echo $day['winCount']; ?>승 <?php echo $day['lossCount']; ?>패 · 승률 <?php echo $day['winRate']; ?>%)</span>
-                                <?php if ($hideTradeAmt): ?>
-                                    <span class="<?php echo $day['avgPnlPercent'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;">평균 <?php echo fmtPct($day['avgPnlPercent']); ?></span>
-                                <?php else: ?>
-                                    <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?></span>
-                                <?php endif; ?>
+            <?php else: ?>
+                <div class="journal-list">
+                    <?php foreach ($journals as $idx => $day): ?>
+                        <div class="journal-card">
+                            <div class="journal-head" onclick="const el = this.nextElementSibling; el.style.display = el.style.display === 'none' ? 'block' : 'none';">
+                                <div class="journal-date"><?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?> 매매일지</div>
+                                <div class="journal-meta">
+                                    <span>거래 <strong><?php echo $day['tradeCount']; ?>건</strong> (<?php echo $day['winCount']; ?>승 <?php echo $day['lossCount']; ?>패 · 승률 <?php echo $day['winRate']; ?>%)</span>
+                                    <?php if ($hideTradeAmt): ?>
+                                        <span class="<?php echo $day['avgPnlPercent'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;">평균 <?php echo fmtPct($day['avgPnlPercent']); ?></span>
+                                    <?php else: ?>
+                                        <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?></span>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                            <div class="table-wrap" style="<?php echo $idx > 2 ? 'display:none;' : ''; ?>">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>시각</th>
+                                            <th>구분</th>
+                                            <th>종목</th>
+                                            <th>전략</th>
+                                            <th>진입가 → 청산가</th>
+                                            <th>수량</th>
+                                            <th>손익금</th>
+                                            <th>수익률</th>
+                                            <th>사유</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($day['trades'] as $tr):
+                                            $tz = new DateTimeZone('Asia/Seoul');
+                                            $dt = new DateTime('@' . floor(((int) ($tr['exit_time'] ?? 0)) / 1000));
+                                            $dt->setTimezone($tz);
+                                            $isReal = ($tr['mode'] ?? 'real') === 'real';
+                                            $pnlAmt = (float) ($tr['pnl_amount'] ?? 0);
+                                            $pnlPct = (float) ($tr['pnl_percent'] ?? 0);
+                                            $ttPayload = htmlspecialchars(json_encode([
+                                                'title' => ($tr['symbol'] ?? '') . ' (' . ($isReal ? '실전' : '모의') . ')',
+                                                'time' => $day['date'] . ' ' . $dt->format('H:i:s'),
+                                                'strategy' => (string) ($tr['strategy_name'] ?? ''),
+                                                'prices' => $hideTradeAmt ? '비공개' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)),
+                                                'qty' => $hideTradeAmt ? '비공개' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'),
+                                                'pnlAmt' => $hideTradeAmt ? '비공개' : fmtKrw($pnlAmt),
+                                                'pnlPct' => fmtPct($pnlPct),
+                                                'reason' => (string) ($tr['exit_reason'] ?? ''),
+                                                'isPos' => $pnlPct >= 0
+                                            ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
+                                        ?>
+                                        <tr class="trade-hover-row" data-trade-tooltip="<?php echo $ttPayload; ?>">
+                                            <td><?php echo $dt->format('H:i:s'); ?></td>
+                                            <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
+                                            <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
+                                            <td><?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                                            <td><?php echo $hideTradeAmt ? '*** → ***' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
+                                            <td><?php echo $hideTradeAmt ? '***' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
+                                            <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '***' : fmtKrw($pnlAmt); ?></td>
+                                            <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($pnlPct); ?></td>
+                                            <td style="color:var(--muted);"><?php echo htmlspecialchars((string) ($tr['exit_reason'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
-                        <div class="table-wrap" style="<?php echo $idx > 2 ? 'display:none;' : ''; ?>">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>시각</th>
-                                        <th>구분</th>
-                                        <th>종목</th>
-                                        <th>전략</th>
-                                        <th>진입가 → 청산가</th>
-                                        <th>수량</th>
-                                        <th>손익금</th>
-                                        <th>수익률</th>
-                                        <th>사유</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ($day['trades'] as $tr):
-                                        $tz = new DateTimeZone('Asia/Seoul');
-                                        $dt = new DateTime('@' . floor(((int) ($tr['exit_time'] ?? 0)) / 1000));
-                                        $dt->setTimezone($tz);
-                                        $isReal = ($tr['mode'] ?? 'real') === 'real';
-                                        $pnlAmt = (float) ($tr['pnl_amount'] ?? 0);
-                                        $pnlPct = (float) ($tr['pnl_percent'] ?? 0);
-                                        $ttPayload = htmlspecialchars(json_encode([
-                                            'title' => ($tr['symbol'] ?? '') . ' (' . ($isReal ? '실전' : '모의') . ')',
-                                            'time' => $day['date'] . ' ' . $dt->format('H:i:s'),
-                                            'strategy' => (string) ($tr['strategy_name'] ?? ''),
-                                            'prices' => $hideTradeAmt ? '비공개' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)),
-                                            'qty' => $hideTradeAmt ? '비공개' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'),
-                                            'pnlAmt' => $hideTradeAmt ? '비공개' : fmtKrw($pnlAmt),
-                                            'pnlPct' => fmtPct($pnlPct),
-                                            'reason' => (string) ($tr['exit_reason'] ?? ''),
-                                            'isPos' => $pnlPct >= 0
-                                        ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
-                                    ?>
-                                    <tr class="trade-hover-row" data-trade-tooltip="<?php echo $ttPayload; ?>">
-                                        <td><?php echo $dt->format('H:i:s'); ?></td>
-                                        <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
-                                        <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
-                                        <td><?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                                        <td><?php echo $hideTradeAmt ? '*** → ***' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
-                                        <td><?php echo $hideTradeAmt ? '***' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
-                                        <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '***' : fmtKrw($pnlAmt); ?></td>
-                                        <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($pnlPct); ?></td>
-                                        <td style="color:var(--muted);"><?php echo htmlspecialchars((string) ($tr['exit_reason'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                                    </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         <?php endif; ?>
-    <?php endif; ?>
+    </main>
 </div>
+
+<!-- Mobile Fixed Bottom Navigation -->
+<nav class="mobile-bottom-nav">
+    <a href="?mode=all" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">
+        <span class="m-nav-icon">📊</span><span>전체</span>
+    </a>
+    <a href="?mode=real" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">
+        <span class="m-nav-icon">💎</span><span>실전</span>
+    </a>
+    <?php if (!$hideDemo): ?>
+        <a href="?mode=demo" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">
+            <span class="m-nav-icon">🧪</span><span>모의</span>
+        </a>
+    <?php else: ?>
+        <a href="?mode=real" class="m-nav-btn">
+            <span class="m-nav-icon">🔒</span><span>비공개</span>
+        </a>
+    <?php endif; ?>
+    <a href="?settings=1" class="m-nav-btn <?php echo $showSettings ? 'active' : ''; ?>">
+        <span class="m-nav-icon">⚙️</span><span>설정</span>
+    </a>
+</nav>
 
 <script>
 (function() {
     const root = document.documentElement;
-    const themeBtn = document.getElementById('themeToggleBtn');
-    const savedTheme = localStorage.getItem('ipick_bridge_theme') || 'dark';
-    function applyTheme(t) {
-        root.setAttribute('data-theme', t);
-        localStorage.setItem('ipick_bridge_theme', t);
-        if (themeBtn) themeBtn.textContent = t === 'dark' ? '라이트 모드' : '다크 모드';
-        if (typeof drawPnlChart === 'function') drawPnlChart();
-    }
-    applyTheme(savedTheme);
-    if (themeBtn) {
-        themeBtn.addEventListener('click', () => {
-            applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
-        });
-    }
-
-    // Live ticker polling
-    setInterval(async () => {
-        try {
-            const res = await fetch('?tickers=1');
-            const json = await res.json();
-            if (!Array.isArray(json.tickers)) return;
-            json.tickers.forEach(tk => {
-                const card = document.querySelector(`.ticker-card[data-market="${tk.market}"]`);
-                if (!card) return;
-                const priceEl = card.querySelector('.ticker-price');
-                const chgEl = card.querySelector('.ticker-chg');
-                if (priceEl) priceEl.textContent = Math.round(tk.trade_price).toLocaleString() + '원';
-                if (chgEl) {
-                    const r = (tk.signed_change_rate * 100);
-                    chgEl.textContent = (r > 0 ? '+' : '') + r.toFixed(2) + '%';
-                    chgEl.className = 'ticker-chg ' + (r >= 0 ? 'up' : 'down');
-                }
-            });
-        } catch {}
-    }, 15000);
-
-    // Custom Theme-Aware Floating Tooltip
-    const tooltipEl = document.getElementById('customTooltip');
-    function showTooltip(html, clientX, clientY) {
-        if (!tooltipEl) return;
-        tooltipEl.innerHTML = html;
-        tooltipEl.style.display = 'block';
-        const pad = 14;
-        const w = tooltipEl.offsetWidth || 220;
-        const h = tooltipEl.offsetHeight || 110;
-        let left = clientX + pad;
-        let top = clientY + pad;
-        if (left + w > window.innerWidth - 10) left = clientX - w - pad;
-        if (top + h > window.innerHeight - 10) top = clientY - h - pad;
-        tooltipEl.style.left = Math.max(8, left) + 'px';
-        tooltipEl.style.top = Math.max(8, top) + 'px';
-    }
-    function hideTooltip() {
-        if (tooltipEl) tooltipEl.style.display = 'none';
-    }
-
-    // Row hover custom tooltips
-    document.querySelectorAll('.trade-hover-row').forEach(row => {
-        row.addEventListener('mousemove', (e) => {
-            try {
-                const d = JSON.parse(row.getAttribute('data-trade-tooltip') || '{}');
-                const cls = d.isPos ? 'pos' : 'neg';
-                showTooltip(
-                    `<div class="tt-title">${d.title}</div>` +
-                    `<div class="tt-row"><span class="tt-lbl">시각</span><span>${d.time}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">전략</span><span>${d.strategy}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">가격</span><span>${d.prices}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">수량</span><span>${d.qty}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">손익금</span><span class="${cls}">${d.pnlAmt}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">수익률</span><span class="${cls}">${d.pnlPct}</span></div>` +
-                    `<div class="tt-row"><span class="tt-lbl">사유</span><span>${d.reason}</span></div>`,
-                    e.clientX, e.clientY
-                );
-            } catch {}
-        });
-        row.addEventListener('mouseleave', hideTooltip);
-    });
-
-    // Interactive PnL / Equity Curve Chart
+    const themeBtns = document.querySelectorAll('.js-theme-toggle');
     const canvas = document.getElementById('pnlChart');
     const chartData = <?php echo json_encode($chartSeries, JSON_UNESCAPED_UNICODE); ?>;
     const hideAmountOnChart = <?php echo $hideSummaryAmt ? 'true' : 'false'; ?>;
     let chartMode = 'cum';
     let hoverIdx = -1;
-
-    document.querySelectorAll('[data-chart-mode]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('[data-chart-mode]').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            chartMode = btn.getAttribute('data-chart-mode') || 'cum';
-            drawPnlChart();
-        });
-    });
 
     function getCssVar(name) {
         return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -811,7 +908,7 @@ function fmtPct($val) {
         ctx.clearRect(0, 0, W, H);
 
         if (!chartData || chartData.length === 0) {
-            ctx.fillStyle = getCssVar('--muted');
+            ctx.fillStyle = getCssVar('--muted') || '#94a3b8';
             ctx.font = '13px sans-serif';
             ctx.textAlign = 'center';
             ctx.fillText('거래가 기록되면 이곳에 누적 수익·자산 변화 그래프가 표시됩니다.', W / 2, H / 2);
@@ -833,7 +930,6 @@ function fmtPct($val) {
             ? pad.left + plotW / 2
             : pad.left + (i / (chartData.length - 1)) * plotW;
 
-        // Grid lines + Y labels
         ctx.strokeStyle = getCssVar('--grid-line');
         ctx.fillStyle = getCssVar('--muted');
         ctx.font = '11px sans-serif';
@@ -849,7 +945,6 @@ function fmtPct($val) {
             ctx.fillText(lbl, pad.left - 8, y + 4);
         }
 
-        // Zero baseline
         const zeroY = yFor(0);
         ctx.strokeStyle = getCssVar('--muted');
         ctx.globalAlpha = 0.45;
@@ -876,7 +971,6 @@ function fmtPct($val) {
             });
             ctx.globalAlpha = 1;
         } else {
-            // Area gradient
             const grad = ctx.createLinearGradient(0, pad.top, 0, H - pad.bottom);
             grad.addColorStop(0, 'rgba(59, 130, 246, 0.28)');
             grad.addColorStop(1, 'rgba(59, 130, 246, 0.0)');
@@ -892,7 +986,6 @@ function fmtPct($val) {
             ctx.fillStyle = grad;
             ctx.fill();
 
-            // Line
             ctx.beginPath();
             chartData.forEach((d, i) => {
                 const x = xFor(i), y = yFor(vals[i]);
@@ -903,7 +996,6 @@ function fmtPct($val) {
             ctx.lineWidth = 2.5;
             ctx.stroke();
 
-            // Points
             chartData.forEach((d, i) => {
                 const x = xFor(i), y = yFor(vals[i]);
                 ctx.beginPath();
@@ -913,7 +1005,6 @@ function fmtPct($val) {
             });
         }
 
-        // X axis date labels (up to 5)
         ctx.fillStyle = getCssVar('--muted');
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'center';
@@ -922,7 +1013,6 @@ function fmtPct($val) {
             ctx.fillText(chartData[i].date.slice(5), xFor(i), H - 8);
         }
 
-        // Hover crosshair
         if (hoverIdx >= 0 && hoverIdx < chartData.length) {
             const hx = xFor(hoverIdx);
             ctx.strokeStyle = blueCol;
@@ -934,6 +1024,93 @@ function fmtPct($val) {
             ctx.setLineDash([]);
         }
     }
+
+    function applyTheme(t) {
+        root.setAttribute('data-theme', t);
+        localStorage.setItem('ipick_bridge_theme', t);
+        themeBtns.forEach(btn => {
+            btn.textContent = t === 'dark' ? '☀️' : '🌙';
+            btn.setAttribute('title', t === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환');
+        });
+        try { drawPnlChart(); } catch {}
+    }
+
+    const savedTheme = localStorage.getItem('ipick_bridge_theme') || 'dark';
+    applyTheme(savedTheme);
+    themeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+        });
+    });
+
+    setInterval(async () => {
+        try {
+            const res = await fetch('?tickers=1');
+            const json = await res.json();
+            if (!Array.isArray(json.tickers)) return;
+            json.tickers.forEach(tk => {
+                const card = document.querySelector(`.ticker-card[data-market="${tk.market}"]`);
+                if (!card) return;
+                const priceEl = card.querySelector('.ticker-price');
+                const chgEl = card.querySelector('.ticker-chg');
+                if (priceEl) priceEl.textContent = Math.round(tk.trade_price).toLocaleString() + '원';
+                if (chgEl) {
+                    const r = (tk.signed_change_rate * 100);
+                    chgEl.textContent = (r > 0 ? '+' : '') + r.toFixed(2) + '%';
+                    chgEl.className = 'ticker-chg ' + (r >= 0 ? 'up' : 'down');
+                }
+            });
+        } catch {}
+    }, 15000);
+
+    const tooltipEl = document.getElementById('customTooltip');
+    function showTooltip(html, clientX, clientY) {
+        if (!tooltipEl) return;
+        tooltipEl.innerHTML = html;
+        tooltipEl.style.display = 'block';
+        const pad = 14;
+        const w = tooltipEl.offsetWidth || 220;
+        const h = tooltipEl.offsetHeight || 110;
+        let left = clientX + pad;
+        let top = clientY + pad;
+        if (left + w > window.innerWidth - 10) left = clientX - w - pad;
+        if (top + h > window.innerHeight - 10) top = clientY - h - pad;
+        tooltipEl.style.left = Math.max(8, left) + 'px';
+        tooltipEl.style.top = Math.max(8, top) + 'px';
+    }
+    function hideTooltip() {
+        if (tooltipEl) tooltipEl.style.display = 'none';
+    }
+
+    document.querySelectorAll('.trade-hover-row').forEach(row => {
+        row.addEventListener('mousemove', (e) => {
+            try {
+                const d = JSON.parse(row.getAttribute('data-trade-tooltip') || '{}');
+                const cls = d.isPos ? 'pos' : 'neg';
+                showTooltip(
+                    `<div class="tt-title">${d.title}</div>` +
+                    `<div class="tt-row"><span class="tt-lbl">시각</span><span>${d.time}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">전략</span><span>${d.strategy}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">가격</span><span>${d.prices}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">수량</span><span>${d.qty}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">손익금</span><span class="${cls}">${d.pnlAmt}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">수익률</span><span class="${cls}">${d.pnlPct}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">사유</span><span>${d.reason}</span></div>`,
+                    e.clientX, e.clientY
+                );
+            } catch {}
+        });
+        row.addEventListener('mouseleave', hideTooltip);
+    });
+
+    document.querySelectorAll('[data-chart-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-chart-mode]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            chartMode = btn.getAttribute('data-chart-mode') || 'cum';
+            drawPnlChart();
+        });
+    });
 
     if (canvas) {
         canvas.addEventListener('mousemove', (e) => {
@@ -966,7 +1143,6 @@ function fmtPct($val) {
             hideTooltip();
         });
         window.addEventListener('resize', drawPnlChart);
-        drawPnlChart();
     }
 })();
 </script>
