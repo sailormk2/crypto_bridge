@@ -11,19 +11,25 @@ class Crypto {
      * Encrypt data using a passphrase
      */
     public static function encrypt($data, $passphrase) {
-        $key = hash('sha256', $passphrase, true);
-        $ivLen = openssl_cipher_iv_length(self::$method);
-        $iv = function_exists('random_bytes')
-            ? random_bytes($ivLen)
-            : openssl_random_pseudo_bytes($ivLen);
-        $encrypted = openssl_encrypt($data, self::$method, $key, 0, $iv);
-        return base64_encode($iv . $encrypted);
+        $salt = random_bytes(16);
+        $iv = random_bytes(12);
+        $key = hash_pbkdf2('sha256', $passphrase, $salt, 210000, 32, true);
+        $tag = '';
+        $ciphertext = openssl_encrypt($data, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($ciphertext === false || strlen($tag) !== 16) { throw new RuntimeException('Encryption failed'); }
+        return 'v2:' . base64_encode($salt . $iv . $tag . $ciphertext);
     }
 
     /**
      * Decrypt data using a passphrase
      */
     public static function decrypt($data, $passphrase) {
+        if (strpos((string) $data, 'v2:') === 0) {
+            $raw = base64_decode(substr($data, 3), true);
+            if ($raw === false || strlen($raw) < 45) return false;
+            $key = hash_pbkdf2('sha256', $passphrase, substr($raw, 0, 16), 210000, 32, true);
+            return openssl_decrypt(substr($raw, 44), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($raw, 16, 12), substr($raw, 28, 16));
+        }
         $raw = base64_decode($data, true);
         if ($raw === false) {
             return false;

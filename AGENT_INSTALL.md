@@ -20,6 +20,7 @@ chmod 750 data
 ```
 
 - `data/` 디렉터리는 PHP 프로세스가 `config.php`, `nonces.json`, `rate_limit.json`을 생성/수정할 수 있도록 쓰기 권한이 있어야 합니다.
+- 웹 서버에서 `data/` 전체에 대한 외부 접근을 차단해야 합니다. Apache는 `.htaccess`와 AllowOverride 설정을 확인하고, Nginx는 실제 경로에 맞는 `location ^~ /ipick_bridge/data/ { deny all; }`을 추가하세요. HTTPS를 필수로 구성하세요.
 - `data/config.php`는 PHP 실행 가드(`defined('IPICK_BRIDGE')`)가 포함되어 있어 Apache/Nginx 모두에서 직접 열람이 차단됩니다.
 
 ## 3. 설치 완료 후 사용자 안내

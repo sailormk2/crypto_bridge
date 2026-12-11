@@ -1,4 +1,15 @@
 <?php
+// 리버스 프록시는 신뢰할 수 있는 프록시에서만 환경 변수를 설정한다.
+$bridgeHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+if (!$bridgeHttps && getenv('IPICK_TRUST_PROXY_HTTPS') === '1') {
+    $bridgeHttps = strtolower(trim($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+if (!$bridgeHttps) {
+    http_response_code(403);
+    exit('HTTPS required');
+}
+header('Strict-Transport-Security: max-age=31536000');
+
 /**
  * iPick Bridge - Bridge Setup & Info (v2.0 Hardened)
  * Saves configuration to PHP-guarded data/config.php and generates a 64-hex Bridge API Key.
@@ -54,7 +65,7 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($error === '') {
-            $allowedIps = [];
+                $allowedIps = [];
             if ($allowedIpsRaw !== '') {
                 foreach (explode(',', $allowedIpsRaw) as $ip) {
                     $ip = trim($ip);
@@ -107,7 +118,7 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$scheme = 'https';
 $basePath = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
 $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $basePath . '/api.php';
 ?>

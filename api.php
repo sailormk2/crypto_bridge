@@ -1,4 +1,15 @@
 <?php
+// 리버스 프록시는 신뢰할 수 있는 프록시에서만 환경 변수를 설정한다.
+$bridgeHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+if (!$bridgeHttps && getenv('IPICK_TRUST_PROXY_HTTPS') === '1') {
+    $bridgeHttps = strtolower(trim($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+if (!$bridgeHttps) {
+    http_response_code(403);
+    exit('HTTPS required');
+}
+header('Strict-Transport-Security: max-age=31536000');
+
 /**
  * iPick Bridge - External API Endpoint (v2.0 Hardened)
  * - Mutual Auth: Bridge API Key (HMAC-SHA256 + Timestamp + Nonce) + Telegram ID + Passphrase
@@ -6,6 +17,9 @@
  * - Upbit 429/418/5xx Retry & Status Propagation + Remaining-Req Header Forwarding
  */
 
+// Hold a shared lock while processing requests, so an update cannot mix file versions.
+$updateLock = @fopen(__DIR__ . '/data/update.lock', 'c+');
+if (!$updateLock || !flock($updateLock, LOCK_SH)) { http_response_code(503); exit('Update lock unavailable'); }
 define('IPICK_BRIDGE', true);
 header('Content-Type: application/json; charset=utf-8');
 
@@ -47,9 +61,9 @@ function checkAndRecordRateLimit($ip, $isFailure = false) {
     $file = __DIR__ . '/data/rate_limit.json';
     $fp = @fopen($file, 'c+');
     if (!$fp) {
-        return true;
+        return false;
     }
-    flock($fp, LOCK_EX);
+    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
     $raw = stream_get_contents($fp);
     $data = $raw ? json_decode($raw, true) : [];
     if (!is_array($data)) {
@@ -97,9 +111,9 @@ function checkAndStoreNonce($nonce) {
     $file = __DIR__ . '/data/nonces.json';
     $fp = @fopen($file, 'c+');
     if (!$fp) {
-        return true;
+        return false;
     }
-    flock($fp, LOCK_EX);
+    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
     $raw = stream_get_contents($fp);
     $nonces = $raw ? json_decode($raw, true) : [];
     if (!is_array($nonces)) {
@@ -122,10 +136,11 @@ function checkAndStoreNonce($nonce) {
     $nonces[$nonce] = $now;
     ftruncate($fp, 0);
     rewind($fp);
-    fwrite($fp, json_encode($nonces));
+    $stored = fwrite($fp, json_encode($nonces));
+    fflush($fp);
     flock($fp, LOCK_UN);
     fclose($fp);
-    return true;
+    return $stored !== false;
 }
 
 // 1. Load Config (prefer PHP-guarded config.php, fallback to legacy config.json)
@@ -170,6 +185,9 @@ if (!is_array($input)) {
 }
 
 $bridgeApiKey = $config['bridgeApiKey'] ?? '';
+if ($bridgeApiKey === '') {
+    respondJson(503, ['success' => false, 'error' => 'Bridge API key is required; configure a key before use']);
+}
 if ($bridgeApiKey !== '') {
     $keyId = getRequestHeader('X-Bridge-Key-Id');
     $timestamp = getRequestHeader('X-Bridge-Timestamp');
@@ -258,7 +276,7 @@ switch ($action) {
     case 'health':
         respondJson(200, [
             'success' => true,
-            'version' => '2.0',
+            'version' => trim((string) file_get_contents(__DIR__ . '/VERSION')),
             'hmacEnabled' => ($bridgeApiKey !== ''),
             'timestamp' => time()
         ]);
@@ -450,8 +468,8 @@ switch ($action) {
                 usleep(120000); // 120ms delay to respect order rate limit
             }
         }
-        respondJson(200, [
-            'success' => true,
+        respondJson(count($errors) === 0 ? 200 : 502, [
+            'success' => count($errors) === 0,
             'cancelled' => $cancelledCount,
             'errors' => count($errors) > 0 ? $errors : null,
             'rateLimit' => $upbit->getLastRateLimit()
@@ -527,26 +545,6 @@ switch ($action) {
         $res = $upbit->placeOrder($orderParams);
         $isSuccess = ($res['status'] === 200 || $res['status'] === 201);
 
-        // Optional async-style report callback if serverUrl is explicitly provided
-        if (!empty($input['serverUrl']) && filter_var($input['serverUrl'], FILTER_VALIDATE_URL)) {
-            $reportData = [
-                'telegramId' => $telegramId,
-                'signalId' => $signalId,
-                'status' => $isSuccess ? 'success' : 'failed',
-                'result' => $res['data'],
-                'error' => !$isSuccess ? formatUpbitError($res['data'], $res['status']) : null,
-                'timestamp' => time() * 1000
-            ];
-            $rch = curl_init($input['serverUrl']);
-            curl_setopt($rch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($rch, CURLOPT_POST, true);
-            curl_setopt($rch, CURLOPT_TIMEOUT, 3);
-            curl_setopt($rch, CURLOPT_POSTFIELDS, json_encode($reportData));
-            curl_setopt($rch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-            curl_exec($rch);
-            curl_close($rch);
-        }
-
         respondJson($isSuccess ? 200 : mapHttpStatus($res['status']), [
             'success' => $isSuccess,
             'status' => $res['status'],
@@ -565,6 +563,19 @@ switch ($action) {
         $saved = $journal->recordTrade($trade);
         respondJson($saved ? 200 : 500, [
             'success' => $saved,
+            'storage' => $journal->isUsingMysql() ? 'mysql' : 'json'
+        ]);
+
+    case 'sync_trades':
+        $trades = $input['trades'] ?? null;
+        if (!is_array($trades)) {
+            respondJson(400, ['success' => false, 'error' => 'Missing trades array']);
+        }
+        $journal = new JournalStore($config);
+        $count = $journal->recordTradesBatch(array_slice($trades, 0, 200));
+        respondJson(200, [
+            'success' => true,
+            'syncedCount' => $count,
             'storage' => $journal->isUsingMysql() ? 'mysql' : 'json'
         ]);
 

@@ -1,4 +1,15 @@
 <?php
+// 리버스 프록시는 신뢰할 수 있는 프록시에서만 환경 변수를 설정한다.
+$bridgeHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+if (!$bridgeHttps && getenv('IPICK_TRUST_PROXY_HTTPS') === '1') {
+    $bridgeHttps = strtolower(trim($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+if (!$bridgeHttps) {
+    http_response_code(403);
+    exit('HTTPS required');
+}
+header('Strict-Transport-Security: max-age=31536000');
+
 /**
  * iPick Bridge - Trading Journal & Live Market Dashboard (v2.2.0)
  * - Desktop Sidebar + Mobile Bottom Navigation Responsive Layout
@@ -10,7 +21,10 @@
  */
 
 define('IPICK_BRIDGE', true);
+session_set_cookie_params(['httponly' => true, 'secure' => true, 'samesite' => 'Strict']);
 session_start();
+if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], (string) $_POST['csrf_token']))) { http_response_code(403); exit('Invalid request'); }
 
 require_once __DIR__ . '/utils/crypto.php';
 require_once __DIR__ . '/utils/journal.php';
@@ -58,6 +72,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
     $expectedUser = (string) ($config['dashboardUser'] ?? ($config['telegramId'] ?? ''));
     $passHash = (string) ($config['dashboardPassHash'] ?? '');
 
+    $loginFile = __DIR__ . '/data/dashboard_login_' . hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '') . '.json';
+    $loginFp = @fopen($loginFile, 'c+');
+    if (!$loginFp || !flock($loginFp, LOCK_EX)) { http_response_code(503); exit('Login protection unavailable'); }
+    $loginState = json_decode(stream_get_contents($loginFp), true) ?: ['count' => 0, 'since' => time()];
+    if (time() - $loginState['since'] > 300) $loginState = ['count' => 0, 'since' => time()];
+    if ($loginState['count'] >= 10) { flock($loginFp, LOCK_UN); fclose($loginFp); http_response_code(429); exit('Too many login attempts'); }
     $userOk = ($expectedUser !== '' && hash_equals($expectedUser, $inputUser));
     $passOk = false;
     if ($passHash !== '') {
@@ -68,6 +88,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
     }
 
     if ($userOk && $passOk) {
+        $loginState = ['count' => 0, 'since' => time()];
+        session_regenerate_id(true);
         $_SESSION['ipick_dash_admin'] = true;
         $isLoggedIn = true;
         if (isset($_POST['redirect_settings']) && $_POST['redirect_settings'] === '1') {
@@ -76,7 +98,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
     } else {
         $loginError = '아이디 또는 비밀번호가 올바르지 않습니다.';
         $showSettings = true;
+        $loginState['count']++;
     }
+    ftruncate($loginFp, 0); rewind($loginFp); fwrite($loginFp, json_encode($loginState)); fflush($loginFp); flock($loginFp, LOCK_UN); fclose($loginFp);
 }
 
 if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_privacy'])) {
@@ -86,6 +110,7 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_p
         'hideTotalSummaryAmounts' => !empty($_POST['hideTotalSummaryAmounts']),
         'hideTradeAmounts' => !empty($_POST['hideTradeAmounts']),
         'hideDemoTrades' => !empty($_POST['hideDemoTrades']),
+        'hideRealTrades' => !empty($_POST['hideRealTrades']),
         'requireLoginForAll' => !empty($_POST['requireLoginForAll']),
     ];
     if (JournalStore::savePrivacySettings($nextPrivacy)) {
@@ -154,40 +179,51 @@ $canViewJournal = !($applyPrivacy && !empty($privacy['requireLoginForAll']));
 $hideSummaryAmt = $applyPrivacy && !empty($privacy['hideTotalSummaryAmounts']);
 $hideTradeAmt = $applyPrivacy && !empty($privacy['hideTradeAmounts']);
 $hideDemo = $applyPrivacy && !empty($privacy['hideDemoTrades']);
+$hideReal = $applyPrivacy && !empty($privacy['hideRealTrades']);
+if ($hideDemo && $hideReal) {
+    $canViewJournal = false;
+}
 
-$modeFilter = $_GET['mode'] ?? 'all';
-if (!in_array($modeFilter, ['all', 'real', 'demo'], true)) {
-    $modeFilter = 'all';
+$defaultMode = ($hideReal && !$hideDemo) ? 'demo' : 'real';
+$modeFilter = $_GET['mode'] ?? $defaultMode;
+if (!in_array($modeFilter, ['real', 'demo'], true)) {
+    $modeFilter = $defaultMode;
 }
 if ($hideDemo && $modeFilter === 'demo') {
     $modeFilter = 'real';
 }
-$effectiveMode = $hideDemo ? 'real' : $modeFilter;
+if ($hideReal && $modeFilter === 'real') {
+    $modeFilter = 'demo';
+}
+$effectiveMode = $modeFilter;
 
 $journalStore = new JournalStore($config);
 $data = $canViewJournal ? $journalStore->getSummaryAndJournals($effectiveMode) : ['summary' => [], 'journals' => [], 'storage' => ''];
 $summary = $data['summary'] ?? [];
 $journals = $data['journals'] ?? [];
 $tickers = JournalStore::getPublicTickers();
+$marketNames = $canViewJournal ? JournalStore::getMarketNames() : [];
 
 $chartSeries = [];
 $revJournals = array_reverse($journals);
 $cumAmt = 0.0;
-$cumPct = 0.0;
+$cumPeakInvested = 0.0;
 foreach ($revJournals as $day) {
     $dAmt = (float) ($day['totalPnlAmount'] ?? 0);
-    $dPct = 0.0;
-    foreach (($day['trades'] ?? []) as $tr) {
-        $dPct += (float) ($tr['pnl_percent'] ?? 0);
-    }
+    $dPeak = (float) ($day['peakInvested'] ?? 0);
+    $dPct = (float) ($day['roiPercent'] ?? 0);
     $cumAmt += $dAmt;
-    $cumPct += $dPct;
+    if ($dPeak > $cumPeakInvested) {
+        $cumPeakInvested = $dPeak;
+    }
+    $cumPct = $cumPeakInvested > 0 ? round(($cumAmt / $cumPeakInvested) * 100, 2) : 0.0;
     $chartSeries[] = [
         'date' => $day['date'],
         'tradeCount' => (int) ($day['tradeCount'] ?? 0),
         'winCount' => (int) ($day['winCount'] ?? 0),
         'lossCount' => (int) ($day['lossCount'] ?? 0),
         'winRate' => (float) ($day['winRate'] ?? 0),
+        'peakInvested' => $hideSummaryAmt ? 0 : round($dPeak),
         'dailyPnlAmount' => round($dAmt),
         'cumPnlAmount' => round($cumAmt),
         'dailyPnlPercent' => round($dPct, 2),
@@ -201,18 +237,111 @@ function fmtKrw($val) {
     return $sign . number_format(round($num)) . '원';
 }
 
+function fmtSignedNum($val) {
+    $num = (float) $val;
+    $sign = $num > 0 ? '+' : '';
+    return $sign . number_format(round($num));
+}
+
+function fmtReason($reason) {
+    $raw = trim((string) $reason);
+    if ($raw === '') return '-';
+    $map = [
+        'EXTERNAL_SELL' => '외부 매도 감지',
+        'SAFE_TIME_STOP_LOSS' => '안전시간 손절',
+        'STOP_LOSS' => '손절 (SL)',
+        'TAKE_PROFIT' => '익절 (TP)',
+        'TRAILING_STOP' => '트레일링 스탑 (TS)',
+        'CONDITION_MATCH' => '조건 충족 청산',
+        'MANUAL' => '수동 청산',
+        'MANUAL_BRIDGE_CLOSE' => '수동 청산',
+        'PARTIAL_MANUAL' => '부분 청산',
+        'FILL_METADATA_RECOVERED' => '체결 복구 (원가 보정)',
+        'PARTIAL_FILL_METADATA_RECOVERED' => '부분 체결 복구 (원가 보정)',
+        'FILL_RECOVERY' => '체결 복구 대기',
+        'PARTIAL_FILL_RECOVERY' => '부분 체결 복구 대기',
+        'TIMEOUT' => '시간 초과',
+        'FORCE_LIQUIDATION' => '8시간 강제청산',
+        'SUBSCRIPTION_EXPIRED_LIQUIDATION' => '만료 24시간 강제청산',
+        'USER_CANCEL' => '사용자 취소',
+        'STRATEGY_DISABLED' => '전략 비활성화',
+        'RISK_LIMIT' => '리스크 한도',
+        'EMERGENCY_STOP' => '긴급 정지',
+        'Order Filled (Verified By Sync)' => '주문 체결 완료 (동기화 확인)',
+        'Verified By Sync' => '동기화 확인',
+        'Verified by Sync' => '동기화 확인',
+        'DEMO_INIT' => '초기 데이터',
+    ];
+    if (isset($map[$raw])) return $map[$raw];
+    $upper = strtoupper($raw);
+    if (isset($map[$upper])) return $map[$upper];
+    if (preg_match('/stop[_\s]?loss/i', $raw)) return '손절 (SL)';
+    if (preg_match('/take[_\s]?profit/i', $raw)) return '익절 (TP)';
+    if (preg_match('/trailing/i', $raw)) return '트레일링 스탑 (TS)';
+    if (preg_match('/manual/i', $raw)) return '수동 청산';
+    if (preg_match('/timeout/i', $raw)) return '시간 초과';
+    if (preg_match('/force[_\s]?liquidation/i', $raw)) return '8시간 강제청산';
+    if (preg_match('/subscription[_\s]?expired/i', $raw)) return '만료 24시간 강제청산';
+    if (preg_match('/condition/i', $raw)) return '조건 충족 청산';
+    if (preg_match('/cancel/i', $raw)) return '취소';
+    return $raw;
+}
+
 function fmtPct($val) {
     $num = (float) $val;
     $sign = $num > 0 ? '+' : '';
     return $sign . number_format($num, 2) . '%';
 }
 
-$logoSvg = '<div style="position:relative;width:100%;height:100%;">
-    <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;border-radius:inherit;">
-        <defs><linearGradient id="bgGradLogo" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+function getBridgeOutboundIp() {
+    $cacheFile = __DIR__ . '/data/server_ip.json';
+    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 600) {
+        $cached = json_decode((string) file_get_contents($cacheFile), true);
+        if (!empty($cached['ip'])) return (string) $cached['ip'];
+    }
+    $ip = '';
+    if (function_exists('curl_init')) {
+        $ch = curl_init('https://api.ipify.org?format=json');
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        $resp = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code === 200 && $resp) {
+            $d = json_decode($resp, true);
+            if (!empty($d['ip']) && filter_var($d['ip'], FILTER_VALIDATE_IP)) {
+                $ip = (string) $d['ip'];
+            }
+        }
+    }
+    if ($ip === '' && !empty($_SERVER['SERVER_ADDR']) && filter_var($_SERVER['SERVER_ADDR'], FILTER_VALIDATE_IP)) {
+        $ip = (string) $_SERVER['SERVER_ADDR'];
+    }
+    if ($ip === '' && !empty($_SERVER['HTTP_HOST'])) {
+        $host = preg_replace('/:\d+$/', '', (string) $_SERVER['HTTP_HOST']);
+        $resolved = @gethostbyname($host);
+        if ($resolved && filter_var($resolved, FILTER_VALIDATE_IP)) {
+            $ip = $resolved;
+        }
+    }
+    if ($ip !== '') {
+        @file_put_contents($cacheFile, json_encode(['ip' => $ip, 'updatedAt' => time()]), LOCK_EX);
+    }
+    return $ip;
+}
+
+function renderLogoSvg($suffix = 'main')
+{
+    $gradId = 'bgGradLogo_' . preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $suffix);
+    return '<div style="position:relative;width:100%;height:100%;">
+    <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;border-radius:inherit;background:linear-gradient(135deg,#10b981 0%,#059669 60%,#047857 100%);">
+        <defs><linearGradient id="' . $gradId . '" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stop-color="#10b981"/><stop offset="60%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/>
         </linearGradient></defs>
-        <rect width="100" height="100" rx="22" fill="url(#bgGradLogo)"/>
+        <rect width="100" height="100" rx="22" fill="url(#' . $gradId . ')"/>
         <rect x="1" y="1" width="98" height="98" rx="21" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
         <path d="M50 4L92 26V74L50 96L8 74V26L50 4Z" stroke="#ffffff" stroke-width="6.5" stroke-linejoin="round"/>
         <path d="M22 62V70L32 75.5V56L22 62Z" fill="rgba(255,255,255,0.9)"/>
@@ -234,6 +363,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         </svg>
     </span>
 </div>';
+}
 ?>
 <!DOCTYPE html>
 <html lang="ko" data-theme="dark">
@@ -399,20 +529,49 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         .chart-wrap { position: relative; width: 100%; height: 230px; }
         canvas#pnlChart { width: 100%; height: 100%; display: block; cursor: crosshair; }
 
-        .journal-list { display: flex; flex-direction: column; gap: 1rem; }
+        .journal-toolbar {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 0.75rem; background: var(--card); border: 1px solid var(--border);
+            border-radius: 12px; padding: 0.85rem 1rem; margin-bottom: 1rem;
+        }
+        .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+        .date-range-wrap { display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+        .date-input {
+            padding: 0.36rem 0.55rem; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--bg); color: var(--text); font-size: 0.78rem; font-family: inherit;
+        }
+        .sort-btn {
+            display: inline-flex; align-items: center; gap: 0.25rem;
+            padding: 0.38rem 0.68rem; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--card-head); color: var(--muted); font-size: 0.78rem; font-weight: 600; cursor: pointer;
+            transition: all 0.14s ease;
+        }
+        .sort-btn.active { background: rgba(59, 130, 246, 0.16); border-color: var(--blue); color: var(--blue); }
+        .journal-list { display: flex; flex-direction: column; gap: 0.85rem; }
         .journal-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-        .journal-head { padding: 0.95rem 1.2rem; background: var(--card-head); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
-        .journal-date { font-size: 1rem; font-weight: 700; }
+        .journal-head { padding: 0.95rem 1.2rem; background: var(--card-head); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; user-select: none; }
+        .journal-date { font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 0.45rem; }
+        .journal-chevron { font-size: 0.72rem; color: var(--muted); transition: transform 0.15s ease; display: inline-block; }
+        .journal-card.is-open .journal-chevron { transform: rotate(90deg); color: var(--blue); }
         .journal-meta { display: flex; gap: 0.85rem; align-items: center; font-size: 0.84rem; color: var(--muted); flex-wrap: wrap; }
+        .journal-load-wrap { display: flex; justify-content: center; align-items: center; padding: 0.85rem 0 0.25rem; }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
         th, td { padding: 0.68rem 0.85rem; text-align: left; border-top: 1px solid var(--border); white-space: nowrap; }
         th { color: var(--muted); font-weight: 600; background: var(--table-head); }
+        th.sortable-th { cursor: pointer; user-select: none; transition: color 0.12s ease; }
+        th.sortable-th:hover { color: var(--text); }
+        th.sortable-th.active { color: var(--blue); }
+        th.sortable-th .th-dir { font-size: 0.68rem; margin-left: 0.25rem; }
         tbody tr { transition: background-color 0.12s; }
         tbody tr:hover { background: var(--row-hover); }
         .badge { display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
         .badge-real { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
         .badge-demo { background: rgba(245, 158, 11, 0.18); color: #d97706; }
+        .sym-ko { font-weight: 700; font-size: 0.88rem; color: var(--text); line-height: 1.25; }
+        .sym-code { font-size: 0.72rem; color: var(--muted); line-height: 1.2; margin-top: 0.1rem; }
+        .eval-main { font-weight: 400; font-size: 0.86rem; color: var(--text); line-height: 1.25; }
+        .eval-pnl { font-weight: 600; font-size: 0.78rem; line-height: 1.2; margin-top: 0.1rem; }
 
         .panel-box { max-width: 560px; margin: 1rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
         .form-row { margin-bottom: 0.9rem; }
@@ -481,7 +640,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         <div>
             <div class="brand-row">
                 <div class="brand-left">
-                    <div class="logo-box"><?php echo $logoSvg; ?></div>
+                    <div class="logo-box"><?php echo renderLogoSvg('sidebar'); ?></div>
                     <div style="min-width:0;">
                         <div class="brand-name">크립토아이봇</div>
                         <div class="brand-sub">Trading Bridge</div>
@@ -491,14 +650,16 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
             </div>
 
             <nav class="nav-list">
-                <a href="?mode=all" class="nav-item <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">📊 전체 내역</a>
-                <a href="?mode=real" class="nav-item <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">💎 실전매매</a>
-                <?php if (!$hideDemo): ?>
+                <?php if (!$hideDemo && !$hideReal): ?>
+                    <a href="?mode=real" class="nav-item <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">💎 실전매매</a>
                     <a href="?mode=demo" class="nav-item <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">🧪 모의거래</a>
+                <?php elseif (!$hideDemo || !$hideReal): ?>
+                    <a href="?mode=<?php echo $effectiveMode; ?>" class="nav-item <?php echo !$showSettings ? 'active' : ''; ?>">📊 거래내역</a>
                 <?php endif; ?>
                 <?php if ($isLoggedIn): ?>
                     <a href="?settings=1" class="nav-item <?php echo $showSettings ? 'active' : ''; ?>">⚙️ 개인 설정</a>
                     <form method="POST" style="margin:0;">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                         <button type="submit" name="logout" value="1" class="nav-item">🚪 로그아웃</button>
                     </form>
                 <?php else: ?>
@@ -514,7 +675,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
     <!-- Mobile Sticky Topbar -->
     <header class="mobile-topbar">
         <div class="brand-left">
-            <div class="logo-box" style="width:32px;height:32px;"><?php echo $logoSvg; ?></div>
+            <div class="logo-box" style="width:32px;height:32px;"><?php echo renderLogoSvg('mobile'); ?></div>
             <div>
                 <div class="brand-name" style="font-size:0.92rem;">크립토아이봇 일지</div>
                 <div class="brand-sub" style="font-size:0.68rem;">Trading History</div>
@@ -530,7 +691,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         <!-- Intro Hero Banner -->
         <section class="hero-card">
             <div class="hero-left">
-                <div class="hero-logo"><?php echo $logoSvg; ?></div>
+                <div class="hero-logo"><?php echo renderLogoSvg('hero'); ?></div>
                 <div style="min-width:0;">
                     <div class="hero-badge">CRYPTO iBOT · TRADING HISTORY</div>
                     <h1 class="hero-title">
@@ -580,6 +741,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                         <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
                     <?php endif; ?>
                     <form method="POST">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                         <input type="hidden" name="redirect_settings" value="1">
                         <div class="form-row">
                             <label class="txt">관리 아이디</label>
@@ -602,6 +764,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                         </div>
                     <?php endif; ?>
                     <form method="POST">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                         <div class="form-row">
                             <label class="txt">홈페이지 제목</label>
                             <input type="text" name="siteTitle" value="<?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?>">
@@ -628,7 +791,14 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                             <input type="checkbox" name="hideDemoTrades" value="1" <?php echo !empty($privacy['hideDemoTrades']) ? 'checked' : ''; ?>>
                             <div>
                                 <strong>공개 화면에서 모의거래 내역 숨김</strong>
-                                <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 실전매매 기록만 표시합니다.</div>
+                                <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 모의거래 기록을 표시하지 않습니다.</div>
+                            </div>
+                        </label>
+                        <label class="check-row">
+                            <input type="checkbox" name="hideRealTrades" value="1" <?php echo !empty($privacy['hideRealTrades']) ? 'checked' : ''; ?>>
+                            <div>
+                                <strong>공개 화면에서 실전매매 내역 숨김</strong>
+                                <div style="font-size:0.78rem; color:var(--muted);">로그인하지 않은 외부 방문자에게는 실전매매 기록을 표시하지 않습니다.</div>
                             </div>
                         </label>
                         <label class="check-row">
@@ -657,6 +827,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                             </div>
                         <?php endif; ?>
                         <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                             <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
                             <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
                         </form>
@@ -667,6 +838,16 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                         <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
                             기존 Bridge 연결키와 매매일지는 그대로 유지한 채 업비트 API 키만 새로 암호화해 교체합니다.
                         </p>
+                        <?php $bridgeOutboundIp = getBridgeOutboundIp(); ?>
+                        <div style="padding:0.75rem 0.85rem; border-radius:8px; border:1px solid var(--border); background:var(--card-head); margin-bottom:0.9rem;">
+                            <div style="font-size:0.76rem; color:var(--muted); margin-bottom:0.3rem;">업비트 Open API 허용 IP 등록 주소 (현재 브릿지 서버 IP)</div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                <code id="bridgeServerIpCode" style="font-size:0.95rem; font-weight:700; color:var(--blue); letter-spacing:0.02em;"><?php echo htmlspecialchars($bridgeOutboundIp ?: '조회 실패', ENT_QUOTES, 'UTF-8'); ?></code>
+                                <?php if ($bridgeOutboundIp !== ''): ?>
+                                    <button type="button" class="tab" style="padding:0.3rem 0.65rem; font-size:0.76rem;" onclick="const ip=document.getElementById('bridgeServerIpCode').textContent.trim(); navigator.clipboard && navigator.clipboard.writeText(ip).then(()=>{this.textContent='복사됨!'; setTimeout(()=>{this.textContent='IP 복사';},1500);});">IP 복사</button>
+                                <?php endif; ?>
+                            </div>
+                        </div>
                         <?php if ($keyUpdateMessage): ?>
                             <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
                                 <?php echo htmlspecialchars($keyUpdateMessage, ENT_QUOTES, 'UTF-8'); ?>
@@ -678,6 +859,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                             </div>
                         <?php endif; ?>
                         <form method="POST">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                             <div class="form-row">
                                 <label class="txt">기존 복호화 암호 (Passphrase)</label>
                                 <input type="password" name="key_passphrase" placeholder="설치 시 지정한 Passphrase" required>
@@ -703,6 +885,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
                 <?php endif; ?>
                 <form method="POST">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                     <div class="form-row">
                         <label class="txt">관리 아이디</label>
                         <input type="text" name="dash_user" required>
@@ -788,33 +971,61 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <p style="margin:0; font-size:0.86rem;">아이봇에서 실전매매 또는 모의거래가 체결·청산되면 이 게시판에 일별 리포트와 상세 내역이 자동 기록됩니다.</p>
                 </div>
             <?php else: ?>
-                <div class="journal-list">
+                <!-- Period Filter & Sort Toolbar -->
+                <div class="journal-toolbar">
+                    <div class="toolbar-group">
+                        <button type="button" class="tab active" data-period="all">전체</button>
+                        <button type="button" class="tab" data-period="today">오늘</button>
+                        <button type="button" class="tab" data-period="week">일주일</button>
+                        <button type="button" class="tab" data-period="month">한달</button>
+                        <button type="button" class="tab" data-period="year">1년</button>
+                        <div class="date-range-wrap">
+                            <input type="date" id="dateStart" class="date-input" aria-label="시작 날짜">
+                            <span style="color:var(--muted); font-size:0.78rem;">~</span>
+                            <input type="date" id="dateEnd" class="date-input" aria-label="종료 날짜">
+                        </div>
+                    </div>
+                    <div class="toolbar-group">
+                        <span id="journalCountBadge" style="font-size:0.76rem; color:var(--muted); margin-right:0.25rem;"></span>
+                        <button type="button" class="sort-btn active" data-sort="date">날짜순 <span class="sort-dir">▼</span></button>
+                        <button type="button" class="sort-btn" data-sort="trades">거래 <span class="sort-dir"></span></button>
+                        <button type="button" class="sort-btn" data-sort="winrate">승률 <span class="sort-dir"></span></button>
+                        <button type="button" class="sort-btn" data-sort="pnl"><?php echo $hideTradeAmt ? '수익률' : '손익금'; ?> <span class="sort-dir"></span></button>
+                    </div>
+                </div>
+
+                <div class="journal-list" id="journalList">
                     <?php foreach ($journals as $idx => $day): ?>
-                        <div class="journal-card">
-                            <div class="journal-head" onclick="const el = this.nextElementSibling; el.style.display = el.style.display === 'none' ? 'block' : 'none';">
-                                <div class="journal-date"><?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?> 매매일지</div>
+                        <div class="journal-card <?php echo $idx === 0 ? 'is-open' : ''; ?>"
+                             data-date="<?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?>"
+                             data-trades="<?php echo (int) $day['tradeCount']; ?>"
+                             data-winrate="<?php echo (float) $day['winRate']; ?>"
+                             data-pnl="<?php echo $hideTradeAmt ? (float) ($day['roiPercent'] ?? 0) : (float) $day['totalPnlAmount']; ?>">
+                            <div class="journal-head" onclick="window.__toggleJournalCard && window.__toggleJournalCard(this.parentElement)">
+                                <div class="journal-date"><span class="journal-chevron">▶</span><?php echo htmlspecialchars($day['date'], ENT_QUOTES, 'UTF-8'); ?> 매매일지</div>
                                 <div class="journal-meta">
                                     <span>거래 <strong><?php echo $day['tradeCount']; ?>건</strong> (<?php echo $day['winCount']; ?>승 <?php echo $day['lossCount']; ?>패 · 승률 <?php echo $day['winRate']; ?>%)</span>
                                     <?php if ($hideTradeAmt): ?>
-                                        <span class="<?php echo $day['avgPnlPercent'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;">평균 <?php echo fmtPct($day['avgPnlPercent']); ?></span>
+                                        <span class="blind-mask">••••••원</span>
+                                        <span class="<?php echo ($day['roiPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtPct($day['roiPercent'] ?? 0); ?></span>
                                     <?php else: ?>
-                                        <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?></span>
+                                        <span>투입 <strong><?php echo number_format((float) ($day['peakInvested'] ?? 0)); ?>원</strong></span>
+                                        <span class="<?php echo $day['totalPnlAmount'] >= 0 ? 'pos' : 'neg'; ?>" style="font-weight:700;"><?php echo fmtKrw($day['totalPnlAmount']); ?> (<?php echo fmtPct($day['roiPercent'] ?? 0); ?>)</span>
                                     <?php endif; ?>
                                 </div>
                             </div>
-                            <div class="table-wrap" style="<?php echo $idx > 2 ? 'display:none;' : ''; ?>">
+                            <div class="table-wrap" style="<?php echo $idx === 0 ? '' : 'display:none;'; ?>">
                                 <table>
                                     <thead>
                                         <tr>
-                                            <th>시각</th>
-                                            <th>구분</th>
-                                            <th>종목</th>
-                                            <th>전략</th>
-                                            <th>진입가 → 청산가</th>
-                                            <th>수량</th>
-                                            <th>손익금</th>
-                                            <th>수익률</th>
-                                            <th>사유</th>
+                                            <th class="sortable-th active" data-col="time" data-type="num">시각<span class="th-dir">▼</span></th>
+                                            <th class="sortable-th" data-col="symbol" data-type="str">종목<span class="th-dir"></span></th>
+                                            <th class="sortable-th" data-col="strategy" data-type="str">전략<span class="th-dir"></span></th>
+                                            <th class="<?php echo $hideTradeAmt ? '' : 'sortable-th'; ?>" data-col="price" data-type="num">진입가 → 청산가<span class="th-dir"></span></th>
+                                            <th class="<?php echo $hideTradeAmt ? '' : 'sortable-th'; ?>" data-col="qty" data-type="num">수량<span class="th-dir"></span></th>
+                                            <th class="sortable-th" data-col="pnlAmt" data-type="num">손익금<span class="th-dir"></span></th>
+                                            <th class="sortable-th" data-col="pnlPct" data-type="num">수익률<span class="th-dir"></span></th>
+                                            <th class="sortable-th" data-col="reason" data-type="str">사유<span class="th-dir"></span></th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -822,31 +1033,61 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                                             $tz = new DateTimeZone('Asia/Seoul');
                                             $dt = new DateTime('@' . floor(((int) ($tr['exit_time'] ?? 0)) / 1000));
                                             $dt->setTimezone($tz);
-                                            $isReal = ($tr['mode'] ?? 'real') === 'real';
+                                            $sym = (string) ($tr['symbol'] ?? '');
+                                            $korName = $marketNames[$sym] ?? $marketNames['KRW-' . $sym] ?? '';
                                             $pnlAmt = (float) ($tr['pnl_amount'] ?? 0);
                                             $pnlPct = (float) ($tr['pnl_percent'] ?? 0);
+                                            $entryP = (float) ($tr['entry_price'] ?? 0);
+                                            $exitP = (float) ($tr['exit_price'] ?? 0);
+                                            $qtyVal = (float) ($tr['quantity'] ?? 0);
+                                            $evalAmt = ($exitP * $qtyVal) > 0 ? ($exitP * $qtyVal) : (($entryP * $qtyVal) + $pnlAmt);
+                                            $reasonKor = fmtReason($tr['exit_reason'] ?? '');
                                             $ttPayload = htmlspecialchars(json_encode([
-                                                'title' => ($tr['symbol'] ?? '') . ' (' . ($isReal ? '실전' : '모의') . ')',
+                                                'title' => $korName !== '' ? ($korName . ' (' . $sym . ')') : $sym,
                                                 'time' => $day['date'] . ' ' . $dt->format('H:i:s'),
                                                 'strategy' => (string) ($tr['strategy_name'] ?? ''),
-                                                'prices' => $hideTradeAmt ? '비공개' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)),
-                                                'qty' => $hideTradeAmt ? '비공개' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'),
-                                                'pnlAmt' => $hideTradeAmt ? '비공개' : fmtKrw($pnlAmt),
+                                                'prices' => $hideTradeAmt ? '비공개' : (number_format($entryP, 2) . ' → ' . number_format($exitP, 2)),
+                                                'qty' => $hideTradeAmt ? '비공개' : rtrim(rtrim(number_format($qtyVal, 6), '0'), '.'),
+                                                'evalAmt' => $hideTradeAmt ? '비공개' : number_format(round($evalAmt)),
+                                                'pnlAmt' => $hideTradeAmt ? '비공개' : fmtSignedNum($pnlAmt),
                                                 'pnlPct' => fmtPct($pnlPct),
-                                                'reason' => (string) ($tr['exit_reason'] ?? ''),
+                                                'reason' => $reasonKor,
                                                 'isPos' => $pnlPct >= 0
                                             ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
                                         ?>
-                                        <tr class="trade-hover-row" data-trade-tooltip="<?php echo $ttPayload; ?>">
+                                        <tr class="trade-hover-row"
+                                            data-trade-tooltip="<?php echo $ttPayload; ?>"
+                                            data-time="<?php echo (int) ($tr['exit_time'] ?? 0); ?>"
+                                            data-symbol="<?php echo htmlspecialchars($korName !== '' ? $korName : $sym, ENT_QUOTES, 'UTF-8'); ?>"
+                                            data-strategy="<?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+                                            data-price="<?php echo $hideTradeAmt ? 0 : $exitP; ?>"
+                                            data-qty="<?php echo $hideTradeAmt ? 0 : $qtyVal; ?>"
+                                            data-pnl-amt="<?php echo $hideTradeAmt ? $pnlPct : $pnlAmt; ?>"
+                                            data-pnl-pct="<?php echo $pnlPct; ?>"
+                                            data-reason="<?php echo htmlspecialchars($reasonKor, ENT_QUOTES, 'UTF-8'); ?>">
                                             <td><?php echo $dt->format('H:i:s'); ?></td>
-                                            <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
-                                            <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
+                                            <td>
+                                                <?php if ($korName !== ''): ?>
+                                                    <div class="sym-ko"><?php echo htmlspecialchars($korName, ENT_QUOTES, 'UTF-8'); ?></div>
+                                                    <div class="sym-code"><?php echo htmlspecialchars($sym, ENT_QUOTES, 'UTF-8'); ?></div>
+                                                <?php else: ?>
+                                                    <div class="sym-ko"><?php echo htmlspecialchars($sym, ENT_QUOTES, 'UTF-8'); ?></div>
+                                                <?php endif; ?>
+                                            </td>
                                             <td><?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                                             <td><?php echo $hideTradeAmt ? '<span class="blind-mask">•••• → ••••</span>' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
                                             <td><?php echo $hideTradeAmt ? '<span class="blind-mask">••••</span>' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
-                                            <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '<span class="blind-mask">••••••원</span>' : fmtKrw($pnlAmt); ?></td>
+                                            <td>
+                                                <?php if ($hideTradeAmt): ?>
+                                                    <div class="eval-main"><span class="blind-mask">••••••</span></div>
+                                                    <div class="eval-pnl"><span class="blind-mask">••••</span></div>
+                                                <?php else: ?>
+                                                    <div class="eval-main"><?php echo number_format(round($evalAmt)); ?></div>
+                                                    <div class="eval-pnl <?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtSignedNum($pnlAmt); ?></div>
+                                                <?php endif; ?>
+                                            </td>
                                             <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($pnlPct); ?></td>
-                                            <td style="color:var(--muted);"><?php echo htmlspecialchars((string) ($tr['exit_reason'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                                            <td style="color:var(--muted);"><?php echo htmlspecialchars($reasonKor, ENT_QUOTES, 'UTF-8'); ?></td>
                                         </tr>
                                         <?php endforeach; ?>
                                     </tbody>
@@ -855,26 +1096,30 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                         </div>
                     <?php endforeach; ?>
                 </div>
+                <div id="journalEmptyFilter" class="empty" style="display:none; margin-top:0.5rem;">
+                    <h3 style="margin:0 0 0.35rem;">선택한 기간에 해당하는 매매일지가 없습니다.</h3>
+                    <p style="margin:0; font-size:0.84rem;">기간 프리셋이나 시작·종료 날짜를 조정해 보세요.</p>
+                </div>
+                <div id="journalSentinel" class="journal-load-wrap" style="display:none;">
+                    <button type="button" id="journalLoadMoreBtn" class="tab">더 보기</button>
+                </div>
             <?php endif; ?>
         <?php endif; ?>
     </main>
 </div>
 
 <!-- Mobile Fixed Bottom Navigation -->
-<nav class="mobile-bottom-nav">
-    <a href="?mode=all" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">
-        <span class="m-nav-icon">📊</span><span>전체</span>
-    </a>
-    <a href="?mode=real" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">
-        <span class="m-nav-icon">💎</span><span>실전</span>
-    </a>
-    <?php if (!$hideDemo): ?>
-        <a href="?mode=demo" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">
-            <span class="m-nav-icon">🧪</span><span>모의</span>
+<nav class="mobile-bottom-nav" style="grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:1fr;">
+    <?php if (!$hideDemo && !$hideReal): ?>
+        <a href="?mode=real" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">
+            <span class="m-nav-icon">💎</span><span>실전매매</span>
         </a>
-    <?php else: ?>
-        <a href="?mode=real" class="m-nav-btn">
-            <span class="m-nav-icon">🔒</span><span>비공개</span>
+        <a href="?mode=demo" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">
+            <span class="m-nav-icon">🧪</span><span>모의거래</span>
+        </a>
+    <?php elseif (!$hideDemo || !$hideReal): ?>
+        <a href="?mode=<?php echo $effectiveMode; ?>" class="m-nav-btn <?php echo !$showSettings ? 'active' : ''; ?>">
+            <span class="m-nav-icon">📊</span><span>거래내역</span>
         </a>
     <?php endif; ?>
     <a href="?settings=1" class="m-nav-btn <?php echo $showSettings ? 'active' : ''; ?>">
@@ -1100,6 +1345,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     `<div class="tt-row"><span class="tt-lbl">전략</span><span>${d.strategy}</span></div>` +
                     `<div class="tt-row"><span class="tt-lbl">가격</span><span>${d.prices}</span></div>` +
                     `<div class="tt-row"><span class="tt-lbl">수량</span><span>${d.qty}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">평가금액</span><span>${d.evalAmt || '-'}</span></div>` +
                     `<div class="tt-row"><span class="tt-lbl">손익금</span><span class="${cls}">${d.pnlAmt}</span></div>` +
                     `<div class="tt-row"><span class="tt-lbl">수익률</span><span class="${cls}">${d.pnlPct}</span></div>` +
                     `<div class="tt-row"><span class="tt-lbl">사유</span><span>${d.reason}</span></div>`,
@@ -1136,9 +1382,14 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                 ? ((pct > 0 ? '+' : '') + pct.toFixed(2) + '%')
                 : ((amt > 0 ? '+' : '') + Math.round(amt).toLocaleString() + '원 (' + (pct > 0 ? '+' : '') + pct.toFixed(2) + '%)');
 
+            const investedRow = (!hideAmountOnChart && d.peakInvested > 0)
+                ? `<div class="tt-row"><span class="tt-lbl">최대 투입금</span><span>${Math.round(d.peakInvested).toLocaleString()}원</span></div>`
+                : '';
+
             showTooltip(
                 `<div class="tt-title">${d.date}</div>` +
                 `<div class="tt-row"><span class="tt-lbl">거래 / 승률</span><span>${d.tradeCount}건 (${d.winRate}%)</span></div>` +
+                investedRow +
                 `<div class="tt-row"><span class="tt-lbl">당일 손익</span><span class="${dayCls}">${fmtVal(d.dailyPnlAmount, d.dailyPnlPercent)}</span></div>` +
                 `<div class="tt-row"><span class="tt-lbl">누적 손익</span><span class="${cumCls}">${fmtVal(d.cumPnlAmount, d.cumPnlPercent)}</span></div>`,
                 e.clientX, e.clientY
@@ -1151,6 +1402,250 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         });
         window.addEventListener('resize', drawPnlChart);
     }
+
+    // --- Accordion (1 card open at a time), Period Filter, Sort & Infinite Scroll ---
+    const journalListEl = document.getElementById('journalList');
+    if (journalListEl) {
+        const PAGE_SIZE = 5;
+        let visibleLimit = PAGE_SIZE;
+        let sortKey = 'date';
+        let sortDir = 'desc';
+
+        const cards = Array.from(journalListEl.querySelectorAll('.journal-card'));
+        const dateStartEl = document.getElementById('dateStart');
+        const dateEndEl = document.getElementById('dateEnd');
+        const countBadgeEl = document.getElementById('journalCountBadge');
+        const emptyFilterEl = document.getElementById('journalEmptyFilter');
+        const sentinelEl = document.getElementById('journalSentinel');
+        const loadMoreBtn = document.getElementById('journalLoadMoreBtn');
+        const periodBtns = Array.from(document.querySelectorAll('[data-period]'));
+        const sortBtns = Array.from(document.querySelectorAll('[data-sort]'));
+
+        function setCardOpen(card, shouldOpen) {
+            const body = card.querySelector('.table-wrap');
+            if (!body) return;
+            if (shouldOpen) {
+                card.classList.add('is-open');
+                body.style.display = 'block';
+            } else {
+                card.classList.remove('is-open');
+                body.style.display = 'none';
+            }
+        }
+
+        window.__toggleJournalCard = function (targetCard) {
+            const willOpen = !targetCard.classList.contains('is-open');
+            cards.forEach(c => setCardOpen(c, false));
+            if (willOpen) {
+                setCardOpen(targetCard, true);
+            }
+        };
+
+        function getKstDateStr(offsetDays = 0, offsetMonths = 0, offsetYears = 0) {
+            const now = new Date();
+            const kstMs = now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000;
+            const d = new Date(kstMs);
+            if (offsetYears) d.setFullYear(d.getFullYear() + offsetYears);
+            if (offsetMonths) d.setMonth(d.getMonth() + offsetMonths);
+            if (offsetDays) d.setDate(d.getDate() + offsetDays);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+
+        function applyFilterAndSort(resetLimit = false) {
+            if (resetLimit) visibleLimit = PAGE_SIZE;
+
+            const startVal = dateStartEl ? dateStartEl.value : '';
+            const endVal = dateEndEl ? dateEndEl.value : '';
+
+            // Sort cards in DOM order
+            cards.sort((a, b) => {
+                let va, vb;
+                if (sortKey === 'date') {
+                    va = a.getAttribute('data-date') || '';
+                    vb = b.getAttribute('data-date') || '';
+                    return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+                }
+                const attr = sortKey === 'trades' ? 'data-trades' : (sortKey === 'winrate' ? 'data-winrate' : 'data-pnl');
+                va = parseFloat(a.getAttribute(attr) || '0');
+                vb = parseFloat(b.getAttribute(attr) || '0');
+                return sortDir === 'asc' ? (va - vb) : (vb - va);
+            });
+            cards.forEach(c => journalListEl.appendChild(c));
+
+            const matched = cards.filter(c => {
+                const d = c.getAttribute('data-date') || '';
+                if (startVal && d < startVal) return false;
+                if (endVal && d > endVal) return false;
+                return true;
+            });
+
+            cards.forEach(c => { c.style.display = 'none'; });
+
+            const shown = matched.slice(0, visibleLimit);
+            shown.forEach(c => { c.style.display = ''; });
+
+            // Ensure at most 1 open card among visible ones
+            const openVisible = shown.filter(c => c.classList.contains('is-open'));
+            if (openVisible.length > 1) {
+                openVisible.slice(1).forEach(c => setCardOpen(c, false));
+            } else if (resetLimit && shown.length > 0 && openVisible.length === 0) {
+                cards.forEach(c => setCardOpen(c, false));
+                setCardOpen(shown[0], true);
+            }
+
+            if (countBadgeEl) {
+                countBadgeEl.textContent = `${matched.length}일치 일지`;
+            }
+            if (emptyFilterEl) {
+                emptyFilterEl.style.display = matched.length === 0 ? '' : 'none';
+            }
+            const remaining = matched.length - shown.length;
+            if (sentinelEl && loadMoreBtn) {
+                if (remaining > 0) {
+                    sentinelEl.style.display = 'flex';
+                    loadMoreBtn.textContent = `더 보기 (${remaining}일 남음)`;
+                } else {
+                    sentinelEl.style.display = 'none';
+                }
+            }
+        }
+
+        function loadMore() {
+            visibleLimit += PAGE_SIZE;
+            applyFilterAndSort(false);
+        }
+
+        periodBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                periodBtns.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const p = btn.getAttribute('data-period') || 'all';
+                const todayStr = getKstDateStr();
+                if (p === 'today') {
+                    dateStartEl.value = todayStr;
+                    dateEndEl.value = todayStr;
+                } else if (p === 'week') {
+                    dateStartEl.value = getKstDateStr(-6);
+                    dateEndEl.value = todayStr;
+                } else if (p === 'month') {
+                    dateStartEl.value = getKstDateStr(0, -1);
+                    dateEndEl.value = todayStr;
+                } else if (p === 'year') {
+                    dateStartEl.value = getKstDateStr(0, 0, -1);
+                    dateEndEl.value = todayStr;
+                } else {
+                    dateStartEl.value = '';
+                    dateEndEl.value = '';
+                }
+                applyFilterAndSort(true);
+            });
+        });
+
+        [dateStartEl, dateEndEl].forEach(inp => {
+            if (!inp) return;
+            inp.addEventListener('change', () => {
+                periodBtns.forEach(b => b.classList.remove('active'));
+                applyFilterAndSort(true);
+            });
+        });
+
+        sortBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.getAttribute('data-sort') || 'date';
+                if (sortKey === key) {
+                    sortDir = sortDir === 'desc' ? 'asc' : 'desc';
+                } else {
+                    sortKey = key;
+                    sortDir = 'desc';
+                }
+                sortBtns.forEach(b => {
+                    b.classList.remove('active');
+                    const dirEl = b.querySelector('.sort-dir');
+                    if (dirEl) dirEl.textContent = '';
+                });
+                btn.classList.add('active');
+                const activeDirEl = btn.querySelector('.sort-dir');
+                if (activeDirEl) activeDirEl.textContent = sortDir === 'desc' ? '▼' : '▲';
+                applyFilterAndSort(true);
+            });
+        });
+
+        if (loadMoreBtn) {
+            loadMoreBtn.addEventListener('click', loadMore);
+        }
+        if ('IntersectionObserver' in window && sentinelEl) {
+            const observer = new IntersectionObserver((entries) => {
+                if (entries.some(e => e.isIntersecting) && sentinelEl.style.display !== 'none') {
+                    loadMore();
+                }
+            }, { rootMargin: '160px' });
+            observer.observe(sentinelEl);
+        }
+
+        applyFilterAndSort(true);
+    }
+
+    // --- Inner Table Column Sorting (시각, 종목, 전략, 진입가→청산가, 수량, 손익금, 수익률, 사유) ---
+    document.querySelectorAll('.journal-card table').forEach(table => {
+        const headers = Array.from(table.querySelectorAll('th.sortable-th'));
+        const tbody = table.querySelector('tbody');
+        if (!tbody || headers.length === 0) return;
+
+        let activeCol = 'time';
+        let activeDir = 'desc';
+
+        const attrMap = {
+            time: 'data-time',
+            symbol: 'data-symbol',
+            strategy: 'data-strategy',
+            price: 'data-price',
+            qty: 'data-qty',
+            pnlAmt: 'data-pnl-amt',
+            pnlPct: 'data-pnl-pct',
+            reason: 'data-reason'
+        };
+
+        headers.forEach(th => {
+            th.addEventListener('click', () => {
+                const col = th.getAttribute('data-col');
+                const type = th.getAttribute('data-type') || 'str';
+                if (!col || !attrMap[col]) return;
+
+                if (activeCol === col) {
+                    activeDir = activeDir === 'desc' ? 'asc' : 'desc';
+                } else {
+                    activeCol = col;
+                    activeDir = type === 'str' ? 'asc' : 'desc';
+                }
+
+                headers.forEach(h => {
+                    h.classList.remove('active');
+                    const dirEl = h.querySelector('.th-dir');
+                    if (dirEl) dirEl.textContent = '';
+                });
+                th.classList.add('active');
+                const curDirEl = th.querySelector('.th-dir');
+                if (curDirEl) curDirEl.textContent = activeDir === 'desc' ? '▼' : '▲';
+
+                const attr = attrMap[col];
+                const rows = Array.from(tbody.querySelectorAll('tr'));
+                rows.sort((a, b) => {
+                    const ra = a.getAttribute(attr) || '';
+                    const rb = b.getAttribute(attr) || '';
+                    if (type === 'num') {
+                        const na = parseFloat(ra) || 0;
+                        const nb = parseFloat(rb) || 0;
+                        return activeDir === 'asc' ? (na - nb) : (nb - na);
+                    }
+                    return activeDir === 'asc' ? ra.localeCompare(rb) : rb.localeCompare(ra);
+                });
+                rows.forEach(r => tbody.appendChild(r));
+            });
+        });
+    });
 })();
 </script>
 </body>

@@ -83,12 +83,13 @@ class JournalStore
 
         $orderId = substr((string) ($trade['orderId'] ?? $trade['order_id'] ?? ''), 0, 128);
         $symbol = substr((string) $trade['symbol'], 0, 32);
-        $mode = strtolower((string) ($trade['mode'] ?? 'real')) === 'demo' ? 'demo' : 'real';
+        $isDemoFlag = !empty($trade['isDemo']) || strtolower((string) ($trade['mode'] ?? $trade['tradingMode'] ?? 'real')) === 'demo';
+        $mode = $isDemoFlag ? 'demo' : 'real';
         $side = substr((string) ($trade['type'] ?? $trade['side'] ?? 'LONG'), 0, 16);
         $strategyId = substr((string) ($trade['strategyId'] ?? ''), 0, 64);
         $strategyName = substr((string) ($trade['strategyName'] ?? $strategyId ?: 'Manual'), 0, 128);
-        $entryPrice = (float) ($trade['entryPrice'] ?? 0);
-        $exitPrice = (float) ($trade['exitPrice'] ?? 0);
+        $entryPrice = (float) ($trade['entryPrice'] ?? $trade['price'] ?? 0);
+        $exitPrice = (float) ($trade['exitPrice'] ?? $trade['price'] ?? 0);
         $quantity = (float) ($trade['quantity'] ?? 0);
         $pnlPercent = (float) ($trade['pnl'] ?? $trade['pnlPercent'] ?? 0);
         $pnlAmount = (float) ($trade['pnlAmount'] ?? 0);
@@ -130,7 +131,7 @@ class JournalStore
         $dupKey = $orderId . '|' . $exitTime . '|' . $symbol;
         foreach ($list as $item) {
             $k = ($item['order_id'] ?? '') . '|' . ($item['exit_time'] ?? 0) . '|' . ($item['symbol'] ?? '');
-            if ($orderId !== '' && $k === $dupKey) {
+            if ($k === $dupKey) {
                 flock($fp, LOCK_UN);
                 fclose($fp);
                 return true;
@@ -167,6 +168,18 @@ class JournalStore
         return true;
     }
 
+    public function recordTradesBatch($trades)
+    {
+        if (!is_array($trades)) return 0;
+        $saved = 0;
+        foreach ($trades as $trade) {
+            if (is_array($trade) && !empty($trade['symbol']) && $this->recordTrade($trade)) {
+                $saved++;
+            }
+        }
+        return $saved;
+    }
+
     public function getTrades($modeFilter = 'all', $limit = 1000)
     {
         $mode = in_array($modeFilter, ['real', 'demo'], true) ? $modeFilter : 'all';
@@ -201,6 +214,58 @@ class JournalStore
         return array_slice($list, 0, $limit);
     }
 
+    /**
+     * Compute peak concurrent invested capital (sweep-line over entry_time..exit_time)
+     * and capital-based ROI (%) = totalPnlAmount / peakConcurrentCapital * 100.
+     */
+    private function computeCapitalMetrics($trades)
+    {
+        $events = [];
+        $singleMax = 0.0;
+        $totalPnl = 0.0;
+
+        foreach ($trades as $t) {
+            $pnlAmt = (float) ($t['pnl_amount'] ?? 0);
+            $pnlPct = (float) ($t['pnl_percent'] ?? 0);
+            $totalPnl += $pnlAmt;
+
+            $cost = (float) ($t['entry_price'] ?? 0) * (float) ($t['quantity'] ?? 0);
+            if ($cost <= 0 && $pnlAmt != 0 && $pnlPct != 0) {
+                $cost = abs($pnlAmt / ($pnlPct / 100.0));
+            }
+            if ($cost <= 0) continue;
+
+            if ($cost > $singleMax) $singleMax = $cost;
+
+            $entryTs = (int) ($t['entry_time'] ?? 0);
+            $exitTs = (int) ($t['exit_time'] ?? 0);
+            if ($entryTs > 0 && $exitTs >= $entryTs) {
+                $events[] = ['ts' => $entryTs, 'type' => 1, 'delta' => $cost];
+                $events[] = ['ts' => $exitTs, 'type' => -1, 'delta' => -$cost];
+            }
+        }
+
+        usort($events, function ($a, $b) {
+            if ($a['ts'] !== $b['ts']) return $a['ts'] <=> $b['ts'];
+            return $a['type'] <=> $b['type']; // close (-1) before open (1) on identical timestamps
+        });
+
+        $running = 0.0;
+        $peak = $singleMax;
+        foreach ($events as $ev) {
+            $running += $ev['delta'];
+            if ($running > $peak) $peak = $running;
+            if ($running < 0) $running = 0.0;
+        }
+
+        $roi = $peak > 0 ? round(($totalPnl / $peak) * 100, 2) : 0.0;
+        return [
+            'peakInvested' => round($peak),
+            'totalPnl' => $totalPnl,
+            'roiPercent' => $roi,
+        ];
+    }
+
     public function getSummaryAndJournals($modeFilter = 'all')
     {
         $trades = $this->getTrades($modeFilter, 2000);
@@ -226,10 +291,13 @@ class JournalStore
             'monthPnlPercent' => 0,
             'yearPnlPercent' => 0,
             'totalPnlPercent' => 0,
+            'todayInvested' => 0,
+            'weekInvested' => 0,
+            'monthInvested' => 0,
+            'yearInvested' => 0,
+            'totalInvested' => 0,
         ];
-        $counts = ['today' => 0, 'week' => 0, 'month' => 0, 'year' => 0];
-        $pctSums = ['today' => 0.0, 'week' => 0.0, 'month' => 0.0, 'year' => 0.0, 'total' => 0.0];
-
+        $buckets = ['today' => [], 'week' => [], 'month' => [], 'year' => []];
         $byDate = [];
 
         foreach ($trades as $t) {
@@ -242,12 +310,11 @@ class JournalStore
             if ($isWin) $summary['winCount']++;
             else $summary['lossCount']++;
             $summary['totalPnlAmount'] += $pnlAmt;
-            $pctSums['total'] += $pnlPct;
 
-            if ($date === $todayStr) { $summary['todayPnlAmount'] += $pnlAmt; $pctSums['today'] += $pnlPct; $counts['today']++; }
-            if ($date >= $weekStartStr) { $summary['weekPnlAmount'] += $pnlAmt; $pctSums['week'] += $pnlPct; $counts['week']++; }
-            if (strpos($date, $monthPrefix) === 0) { $summary['monthPnlAmount'] += $pnlAmt; $pctSums['month'] += $pnlPct; $counts['month']++; }
-            if (strpos($date, $yearPrefix) === 0) { $summary['yearPnlAmount'] += $pnlAmt; $pctSums['year'] += $pnlPct; $counts['year']++; }
+            if ($date === $todayStr) { $summary['todayPnlAmount'] += $pnlAmt; $buckets['today'][] = $t; }
+            if ($date >= $weekStartStr) { $summary['weekPnlAmount'] += $pnlAmt; $buckets['week'][] = $t; }
+            if (strpos($date, $monthPrefix) === 0) { $summary['monthPnlAmount'] += $pnlAmt; $buckets['month'][] = $t; }
+            if (strpos($date, $yearPrefix) === 0) { $summary['yearPnlAmount'] += $pnlAmt; $buckets['year'][] = $t; }
 
             if (!isset($byDate[$date])) {
                 $byDate[$date] = [
@@ -259,6 +326,8 @@ class JournalStore
                     'totalPnlAmount' => 0,
                     'sumPnlPercent' => 0,
                     'avgPnlPercent' => 0,
+                    'peakInvested' => 0,
+                    'roiPercent' => 0,
                     'trades' => [],
                 ];
             }
@@ -270,20 +339,34 @@ class JournalStore
             $byDate[$date]['trades'][] = $t;
         }
 
+        $totalCap = $this->computeCapitalMetrics($trades);
+        $todayCap = $this->computeCapitalMetrics($buckets['today']);
+        $weekCap = $this->computeCapitalMetrics($buckets['week']);
+        $monthCap = $this->computeCapitalMetrics($buckets['month']);
+        $yearCap = $this->computeCapitalMetrics($buckets['year']);
+
         if ($summary['totalTrades'] > 0) {
             $summary['winRate'] = round(($summary['winCount'] / $summary['totalTrades']) * 100, 1);
-            $summary['totalPnlPercent'] = round($pctSums['total'], 2);
         }
-        $summary['todayPnlPercent'] = round($pctSums['today'], 2);
-        $summary['weekPnlPercent'] = round($pctSums['week'], 2);
-        $summary['monthPnlPercent'] = round($pctSums['month'], 2);
-        $summary['yearPnlPercent'] = round($pctSums['year'], 2);
+        $summary['totalInvested'] = $totalCap['peakInvested'];
+        $summary['totalPnlPercent'] = $totalCap['roiPercent'];
+        $summary['todayInvested'] = $todayCap['peakInvested'];
+        $summary['todayPnlPercent'] = $todayCap['roiPercent'];
+        $summary['weekInvested'] = $weekCap['peakInvested'];
+        $summary['weekPnlPercent'] = $weekCap['roiPercent'];
+        $summary['monthInvested'] = $monthCap['peakInvested'];
+        $summary['monthPnlPercent'] = $monthCap['roiPercent'];
+        $summary['yearInvested'] = $yearCap['peakInvested'];
+        $summary['yearPnlPercent'] = $yearCap['roiPercent'];
 
         krsort($byDate);
         $journals = [];
         foreach ($byDate as $d) {
             $d['winRate'] = $d['tradeCount'] > 0 ? round(($d['winCount'] / $d['tradeCount']) * 100, 1) : 0;
             $d['avgPnlPercent'] = $d['tradeCount'] > 0 ? round($d['sumPnlPercent'] / $d['tradeCount'], 2) : 0;
+            $dayCap = $this->computeCapitalMetrics($d['trades']);
+            $d['peakInvested'] = $dayCap['peakInvested'];
+            $d['roiPercent'] = $dayCap['roiPercent'];
             unset($d['sumPnlPercent']);
             $journals[] = $d;
         }
@@ -330,6 +413,53 @@ class JournalStore
         return [];
     }
 
+    /**
+     * Fetch Upbit market Korean names (cached for 1 hour in data/market_names.json)
+     */
+    public static function getMarketNames()
+    {
+        $cacheFile = __DIR__ . '/../data/market_names.json';
+        if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 3600) {
+            $cached = json_decode((string) file_get_contents($cacheFile), true);
+            if (is_array($cached) && count($cached) > 0) {
+                return $cached;
+            }
+        }
+
+        $url = 'https://api.upbit.com/v1/market/all?isDetails=false';
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        $resp = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($code === 200 && $resp) {
+            $decoded = json_decode($resp, true);
+            if (is_array($decoded) && count($decoded) > 0) {
+                $map = [];
+                foreach ($decoded as $item) {
+                    if (!empty($item['market']) && !empty($item['korean_name'])) {
+                        $map[(string) $item['market']] = (string) $item['korean_name'];
+                    }
+                }
+                if (count($map) > 0) {
+                    @file_put_contents($cacheFile, json_encode($map, JSON_UNESCAPED_UNICODE), LOCK_EX);
+                    return $map;
+                }
+            }
+        }
+
+        if (file_exists($cacheFile)) {
+            $stale = json_decode((string) file_get_contents($cacheFile), true);
+            if (is_array($stale)) return $stale;
+        }
+        return [];
+    }
+
     public static function getPrivacySettings()
     {
         $defaults = [
@@ -338,6 +468,7 @@ class JournalStore
             'hideTotalSummaryAmounts' => false,
             'hideTradeAmounts' => false,
             'hideDemoTrades' => false,
+            'hideRealTrades' => false,
             'requireLoginForAll' => false,
         ];
         $path = __DIR__ . '/../data/privacy.php';
@@ -359,6 +490,7 @@ class JournalStore
             'hideTotalSummaryAmounts' => !empty($settings['hideTotalSummaryAmounts']),
             'hideTradeAmounts' => !empty($settings['hideTradeAmounts']),
             'hideDemoTrades' => !empty($settings['hideDemoTrades']),
+            'hideRealTrades' => !empty($settings['hideRealTrades']),
             'requireLoginForAll' => !empty($settings['requireLoginForAll']),
         ];
         $php = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($clean, true) . ";\n";

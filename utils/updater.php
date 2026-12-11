@@ -1,114 +1,86 @@
 <?php
-/**
- * iPick Bridge - Self-Updater (pulls latest code files from GitHub main branch)
- * Never touches data/ (config.php, privacy.php, trades.json, etc.)
- */
-
+/** 고정된 Git 커밋에서 파일을 내려받고 검증한 뒤 실패 시 이전 파일을 복구한다. */
 class BridgeUpdater
 {
     private static $repo = 'sailormk2/crypto_bridge';
     private static $branch = 'main';
+    private static $managedFiles = ['README.md', 'AGENT_INSTALL.md', 'api.php', 'index.php', 'dashboard.php', 'utils/crypto.php', 'utils/upbit.php', 'utils/journal.php', 'utils/updater.php', 'VERSION'];
 
-    private static $managedFiles = [
-        'VERSION',
-        'README.md',
-        'AGENT_INSTALL.md',
-        'api.php',
-        'index.php',
-        'dashboard.php',
-        'utils/crypto.php',
-        'utils/upbit.php',
-        'utils/journal.php',
-        'utils/updater.php',
-    ];
-
-    public static function getCurrentVersion()
-    {
-        $vFile = __DIR__ . '/../VERSION';
-        if (file_exists($vFile)) {
-            return trim((string) file_get_contents($vFile));
-        }
-        return '2.0.0';
+    public static function getCurrentVersion() {
+        $file = __DIR__ . '/../VERSION';
+        return is_file($file) ? trim((string) file_get_contents($file)) : '2.0.0';
     }
-
-    private static function fetchUrl($url)
-    {
+    private static function fetchUrl($url) {
+        if (!function_exists('curl_init')) throw new RuntimeException('PHP curl 확장이 필요합니다.');
         $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        curl_setopt($ch, CURLOPT_USERAGENT, 'iPickBridge-Updater/2.1');
-        $body = curl_exec($ch);
-        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        return ['code' => $code, 'body' => $body, 'error' => $err];
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 15, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_USERAGENT => 'iPickBridge-Updater/3', CURLOPT_HTTPHEADER => ['Accept: application/vnd.github+json']]);
+        $body = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); $error = curl_error($ch); curl_close($ch);
+        if ($code !== 200 || $body === false) throw new RuntimeException('다운로드 실패 (HTTP ' . $code . '): ' . $error);
+        return $body;
     }
-
-    public static function checkLatestVersion()
-    {
-        $url = 'https://raw.githubusercontent.com/' . self::$repo . '/' . self::$branch . '/VERSION?t=' . time();
-        $res = self::fetchUrl($url);
-        if ($res['code'] === 404) {
-            return ['success' => false, 'error' => 'GitHub 리포지토리가 비공개(Private) 상태이거나 VERSION 파일이 없습니다. (Public 전환 시 자동 업데이트 가능)'];
-        }
-        if ($res['code'] !== 200 || !$res['body']) {
-            return ['success' => false, 'error' => '버전 확인 실패 (HTTP ' . $res['code'] . ' ' . $res['error'] . ')'];
-        }
-        $latest = trim((string) $res['body']);
-        $current = self::getCurrentVersion();
-        return [
-            'success' => true,
-            'current' => $current,
-            'latest' => $latest,
-            'hasUpdate' => version_compare($latest, $current, '>'),
-        ];
+    private static function resolveCommit() {
+        $data = json_decode(self::fetchUrl('https://api.github.com/repos/' . self::$repo . '/commits/' . self::$branch), true);
+        $sha = $data['sha'] ?? '';
+        if (!preg_match('/^[a-f0-9]{40}$/', $sha)) throw new RuntimeException('업데이트 커밋 확인 실패');
+        return $sha;
     }
-
-    public static function performUpdate()
-    {
-        $root = realpath(__DIR__ . '/..');
-        $downloaded = [];
-
-        // Stage all files in memory first so partial failures never corrupt the bridge
-        foreach (self::$managedFiles as $rel) {
-            $url = 'https://raw.githubusercontent.com/' . self::$repo . '/' . self::$branch . '/' . $rel . '?t=' . time();
-            $res = self::fetchUrl($url);
-            if ($res['code'] !== 200 || $res['body'] === false || strlen($res['body']) === 0) {
-                if ($res['code'] === 404) {
-                    return ['success' => false, 'error' => "파일을 가져올 수 없습니다 ({$rel}, HTTP 404). GitHub 리포지토리가 Public인지 확인하세요."];
+    private static function fileAt($sha, $file) {
+        return self::fetchUrl('https://raw.githubusercontent.com/' . self::$repo . '/' . $sha . '/' . $file);
+    }
+    public static function checkLatestVersion() {
+        try {
+            $sha = self::resolveCommit(); $latest = trim(self::fileAt($sha, 'VERSION')); $current = self::getCurrentVersion();
+            if (!preg_match('/^\d+\.\d+\.\d+$/', $latest)) throw new RuntimeException('잘못된 버전 형식');
+            return ['success' => true, 'current' => $current, 'latest' => $latest, 'hasUpdate' => version_compare($latest, $current, '>')];
+        } catch (Throwable $e) { return ['success' => false, 'error' => $e->getMessage()]; }
+    }
+    public static function performUpdate() {
+        $lock = @fopen(__DIR__ . '/../data/update.lock', 'c+');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return ['success' => false, 'error' => '업데이트가 진행 중이거나 잠금 파일을 열 수 없습니다.'];
+        $staged = []; $backups = []; $applied = [];
+        try {
+            $sha = self::resolveCommit();
+            $tree = json_decode(self::fetchUrl('https://api.github.com/repos/' . self::$repo . '/git/trees/' . $sha . '?recursive=1'), true);
+            if (!empty($tree['truncated']) || empty($tree['tree'])) throw new RuntimeException('파일 목록 확인 실패');
+            $hashes = [];
+            foreach ($tree['tree'] as $item) if (($item['type'] ?? '') === 'blob') $hashes[$item['path']] = $item['sha'];
+            $root = realpath(__DIR__ . '/..');
+            foreach (self::$managedFiles as $rel) {
+                $content = self::fileAt($sha, $rel);
+                if (!isset($hashes[$rel]) || !hash_equals($hashes[$rel], sha1('blob ' . strlen($content) . "\0" . $content))) throw new RuntimeException('파일 무결성 검증 실패: ' . $rel);
+                if (substr($rel, -4) === '.php' && strpos($content, '<?php') === false) throw new RuntimeException('잘못된 PHP 파일: ' . $rel);
+                if ($rel === 'VERSION' && (!preg_match('/^\d+\.\d+\.\d+$/', trim($content)) || version_compare(trim($content), self::getCurrentVersion(), '<'))) throw new RuntimeException('이전 버전으로 업데이트할 수 없습니다.');
+                $target = $root . '/' . $rel;
+                $tmp = tempnam(dirname($target), '.bridge-stage-');
+                if ($tmp === false || file_put_contents($tmp, $content, LOCK_EX) !== strlen($content)) throw new RuntimeException('임시 파일 저장 실패: ' . $rel);
+                @chmod($tmp, file_exists($target) ? (fileperms($target) & 0777) : 0644);
+                $staged[$rel] = $tmp;
+                if (file_exists($target)) {
+                    $backup = tempnam(dirname($target), '.bridge-backup-');
+                    if ($backup === false || !copy($target, $backup)) throw new RuntimeException('백업 실패: ' . $rel);
+                    $backups[$rel] = $backup;
                 }
-                return ['success' => false, 'error' => "다운로드 실패 ({$rel}, HTTP {$res['code']})"];
             }
-            // Basic sanity check for PHP files
-            if (substr($rel, -4) === '.php' && strpos($res['body'], '<?php') === false) {
-                return ['success' => false, 'error' => "유효하지 않은 PHP 파일 응답 ({$rel})"];
+            foreach (self::$managedFiles as $rel) {
+                if (!rename($staged[$rel], $root . '/' . $rel)) throw new RuntimeException('파일 교체 실패: ' . $rel);
+                unset($staged[$rel]); $applied[] = $rel;
+                if (function_exists('opcache_invalidate') && substr($rel, -4) === '.php') @opcache_invalidate($root . '/' . $rel, true);
             }
-            $downloaded[$rel] = $res['body'];
+            return ['success' => true, 'updatedCount' => count($applied), 'newVersion' => self::getCurrentVersion()];
+        } catch (Throwable $e) {
+            $rollbackFailed = [];
+            foreach (array_reverse($applied) as $rel) {
+                $target = $root . '/' . $rel;
+                if (isset($backups[$rel])) {
+                    if (!@rename($backups[$rel], $target)) { $rollbackFailed[] = $rel; unset($backups[$rel]); } else unset($backups[$rel]);
+                } elseif (!@unlink($target)) $rollbackFailed[] = $rel;
+                if (function_exists('opcache_invalidate')) @opcache_invalidate($target, true);
+            }
+            return ['success' => false, 'error' => $e->getMessage() . ($rollbackFailed ? ' 복구 실패: ' . implode(', ', $rollbackFailed) : '')];
+        } finally {
+            foreach ($staged as $tmp) @unlink($tmp);
+            foreach ($backups as $tmp) @unlink($tmp);
+            flock($lock, LOCK_UN); fclose($lock);
         }
-
-        // Write staged files (data/ is never touched)
-        $updatedCount = 0;
-        foreach ($downloaded as $rel => $content) {
-            $target = $root . '/' . $rel;
-            $dir = dirname($target);
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0755, true);
-            }
-            if (@file_put_contents($target, $content, LOCK_EX) === false) {
-                return ['success' => false, 'error' => "파일 쓰기 권한 부족: {$rel}"];
-            }
-            $updatedCount++;
-        }
-
-        return [
-            'success' => true,
-            'updatedCount' => $updatedCount,
-            'newVersion' => trim((string) ($downloaded['VERSION'] ?? self::getCurrentVersion())),
-        ];
     }
 }
-?>

@@ -5,15 +5,16 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 ## 주요 보안 및 안정성 기능
 - **이중 인증 + HMAC-SHA256 서명**: `Bridge API Key` 기반 `X-Bridge-Key-Id`, `X-Bridge-Timestamp`(±60초), `X-Bridge-Nonce`(120초 중복 차단), `X-Bridge-Signature` 검증
-- **AES-256-CBC 키 암호화**: Upbit API 키는 `Passphrase`로 암호화되어 PHP 가드 파일(`data/config.php`)에 저장
+- **AES-256-GCM 키 암호화**: 새로 저장하는 Upbit API 키는 PBKDF2와 AES-GCM으로 암호화되어 `data/config.php`에 저장 (이전 CBC 형식은 읽기 호환)
 - **무차별 대입 차단 & IP 화이트리스트**: 인증 실패 누적 시 IP 임시 차단(`rate_limit.json`) 및 허용 IP 제한 지원
 - **429 / 418 / 5xx 대응**: `Remaining-Req` 파싱, 멱등 조회/취소 자동 백오프 재시도, `wait`+`watch` 예약주문 동시 조회
 
 ## 빠른 설치
 1. 이 리포지토리를 웹 서버의 공개 경로(예: `/var/www/html/ipick_bridge`)에 배치합니다.
-2. `data/` 폴더에 PHP 쓰기 권한이 있는지 확인합니다 (`chmod 750 data`).
-3. 브라우저로 `https://your-domain.com/ipick_bridge/index.php`에 접속해 설정을 완료합니다.
-4. 완료 화면에 표시되는 **Endpoint URL**, **64자리 Bridge API Key**, **브릿지 서버 IP(업비트 허용 IP 등록)**를 아이봇 설정에 입력합니다.
+2. HTTPS를 구성하고 웹 서버에서 `data/` 전체의 외부 접근을 차단합니다. Apache에서는 제공된 `.htaccess`를 활성화하고, Nginx에서는 `location ^~ /ipick_bridge/data/ { deny all; }`를 실제 경로에 맞춰 설정합니다. 신뢰할 수 있는 리버스 프록시가 HTTPS를 종료하는 경우에만 `IPICK_TRUST_PROXY_HTTPS=1`을 설정하고 프록시에서 `X-Forwarded-Proto`를 덮어써야 합니다.
+3. `data/` 폴더에 PHP 쓰기 권한이 있는지 확인합니다 (`chmod 750 data`).
+4. 브라우저로 `https://your-domain.com/ipick_bridge/index.php`에 접속해 설정을 완료합니다.
+5. 완료 화면에 표시되는 **Endpoint URL**, **64자리 Bridge API Key**, **브릿지 서버 IP(업비트 허용 IP 등록)**를 아이봇 설정에 입력합니다.
 
 > AI 에이전트를 통한 자동 설치는 [AGENT_INSTALL.md](./AGENT_INSTALL.md)를 참고하세요.
 
@@ -29,3 +30,5 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 - `cancel_order`: 단건 주문 취소 (이미 취소된 주문 멱등 처리)
 - `cancel_all`: 특정 종목 미체결 일괄 취소
 - `cancel_and_new`: 취소 후 재주문 (`/orders/cancel_and_new`)
+
+기존 CBC 암호문을 새 형식으로 바꾸려면 대시보드에서 거래소 API 키를 다시 저장하세요. `bridgeApiKey`가 없는 구형 설정은 재설정이 필요합니다. 자동 업데이트는 GitHub 공개 main의 고정 커밋과 Git blob 해시를 사용하며 서명 검증은 제공하지 않습니다.
