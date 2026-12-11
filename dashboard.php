@@ -1,9 +1,11 @@
 <?php
 /**
- * iPick Bridge - Trading Journal & Live Market Dashboard
+ * iPick Bridge - Trading Journal & Live Market Dashboard (v2.2)
+ * - Light / Dark Theme toggle (persisted in localStorage)
  * - Live BTC / ETH / XRP prices
- * - Real / Demo summary & daily journal board
- * - Admin login (ID + Password set during install) + Privacy/Blind settings
+ * - Interactive Cumulative & Daily PnL Chart (Canvas + Theme-aware Custom Tooltip)
+ * - Real / Demo summary & daily journal board with Privacy/Blind controls
+ * - 1-click Self-Updater & Upbit API Key Rotation
  */
 
 define('IPICK_BRIDGE', true);
@@ -22,7 +24,6 @@ if (file_exists($configPhpPath)) {
     $config = json_decode((string) file_get_contents($configJsonPath), true) ?: [];
 }
 
-// AJAX endpoint for live tickers (BTC, ETH, XRP)
 if (isset($_GET['tickers'])) {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['tickers' => JournalStore::getPublicTickers()]);
@@ -39,7 +40,8 @@ $loginError = '';
 $saveMessage = '';
 $updateMessage = '';
 $updateError = '';
-$updateCheckResult = null;
+$keyUpdateMessage = '';
+$keyUpdateError = '';
 $showSettings = isset($_GET['settings']);
 
 if (isset($_POST['logout'])) {
@@ -60,7 +62,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
     if ($passHash !== '') {
         $passOk = password_verify($inputPass, $passHash);
     } else {
-        // Legacy fallback if installed before dashboardPassHash existed
         $dec = Crypto::decrypt($config['upbitKey'] ?? '', $inputPass);
         $passOk = ($dec !== false && $dec !== '');
     }
@@ -96,7 +97,6 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_p
 if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['check_update'])) {
     $res = BridgeUpdater::checkLatestVersion();
     if (!empty($res['success'])) {
-        $updateCheckResult = $res;
         $updateMessage = !empty($res['hasUpdate'])
             ? "새 버전(v{$res['latest']})이 있습니다! (현재: v{$res['current']})"
             : "현재 최신 버전(v{$res['current']})을 사용 중입니다.";
@@ -116,8 +116,6 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_up
     $showSettings = true;
 }
 
-$keyUpdateMessage = '';
-$keyUpdateError = '';
 if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_upbit_keys'])) {
     $pass = trim((string) ($_POST['key_passphrase'] ?? ''));
     $newAccess = trim((string) ($_POST['new_upbit_key'] ?? ''));
@@ -171,6 +169,32 @@ $summary = $data['summary'] ?? [];
 $journals = $data['journals'] ?? [];
 $tickers = JournalStore::getPublicTickers();
 
+// Build chronological chart series (oldest -> newest)
+$chartSeries = [];
+$revJournals = array_reverse($journals);
+$cumAmt = 0.0;
+$cumPct = 0.0;
+foreach ($revJournals as $day) {
+    $dAmt = (float) ($day['totalPnlAmount'] ?? 0);
+    $dPct = 0.0;
+    foreach (($day['trades'] ?? []) as $tr) {
+        $dPct += (float) ($tr['pnl_percent'] ?? 0);
+    }
+    $cumAmt += $dAmt;
+    $cumPct += $dPct;
+    $chartSeries[] = [
+        'date' => $day['date'],
+        'tradeCount' => (int) ($day['tradeCount'] ?? 0),
+        'winCount' => (int) ($day['winCount'] ?? 0),
+        'lossCount' => (int) ($day['lossCount'] ?? 0),
+        'winRate' => (float) ($day['winRate'] ?? 0),
+        'dailyPnlAmount' => round($dAmt),
+        'cumPnlAmount' => round($cumAmt),
+        'dailyPnlPercent' => round($dPct, 2),
+        'cumPnlPercent' => round($cumPct, 2),
+    ];
+}
+
 function fmtKrw($val) {
     $num = (float) $val;
     $sign = $num > 0 ? '+' : '';
@@ -184,28 +208,60 @@ function fmtPct($val) {
 }
 ?>
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?php echo htmlspecialchars($privacy['siteTitle'], ENT_QUOTES, 'UTF-8'); ?></title>
     <style>
-        :root {
+        :root, [data-theme="dark"] {
             --bg: #0b1120;
+            --bg-grad: radial-gradient(circle at top right, #172554 0%, #0b1120 48%);
             --card: #111827;
+            --card-head: rgba(30, 41, 59, 0.6);
+            --table-head: rgba(15, 23, 42, 0.6);
+            --row-hover: rgba(59, 130, 246, 0.08);
             --border: #263248;
             --text: #f1f5f9;
             --muted: #94a3b8;
             --blue: #3b82f6;
             --green: #10b981;
             --red: #ef4444;
+            --pos-text: #34d399;
+            --neg-text: #f87171;
+            --grid-line: rgba(148, 163, 184, 0.14);
+            --tooltip-bg: rgba(15, 23, 42, 0.96);
+            --tooltip-border: #334155;
+            --tooltip-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+        }
+        [data-theme="light"] {
+            --bg: #f1f5f9;
+            --bg-grad: radial-gradient(circle at top right, #dbeafe 0%, #f1f5f9 50%);
+            --card: #ffffff;
+            --card-head: #f8fafc;
+            --table-head: #f1f5f9;
+            --row-hover: rgba(37, 99, 235, 0.06);
+            --border: #cbd5e1;
+            --text: #0f172a;
+            --muted: #475569;
+            --blue: #2563eb;
+            --green: #059669;
+            --red: #dc2626;
+            --pos-text: #059669;
+            --neg-text: #dc2626;
+            --grid-line: rgba(100, 116, 139, 0.16);
+            --tooltip-bg: rgba(255, 255, 255, 0.98);
+            --tooltip-border: #cbd5e1;
+            --tooltip-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
         }
         * { box-sizing: border-box; }
         body {
             margin: 0; padding: 1.5rem 1rem 3rem;
-            background: radial-gradient(circle at top right, #172554 0%, var(--bg) 45%);
+            background: var(--bg-grad);
+            background-color: var(--bg);
             color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+            transition: background-color 0.2s, color 0.2s;
         }
         .wrap { max-width: 1120px; margin: 0 auto; }
         .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
@@ -213,50 +269,85 @@ function fmtPct($val) {
         .title p { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
         .tabs { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
         .tab {
-            padding: 0.48rem 0.9rem; border-radius: 8px; border: 1px solid var(--border);
+            padding: 0.48rem 0.85rem; border-radius: 8px; border: 1px solid var(--border);
             background: var(--card); color: var(--muted); text-decoration: none; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+            transition: all 0.15s;
         }
+        .tab:hover { border-color: var(--blue); color: var(--text); }
         .tab.active { background: var(--blue); border-color: var(--blue); color: #fff; }
-        .admin-pill { font-size: 0.72rem; padding: 0.2rem 0.5rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+        .admin-pill { font-size: 0.72rem; padding: 0.2rem 0.5rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--pos-text); border: 1px solid rgba(16, 185, 129, 0.35); }
         .ticker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
-        .ticker-card { background: rgba(17, 24, 39, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem 1.1rem; display: flex; justify-content: space-between; align-items: center; }
+        .ticker-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem 1.1rem; display: flex; justify-content: space-between; align-items: center; }
         .ticker-name { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
         .ticker-price { font-size: 1.2rem; font-weight: 700; margin-top: 0.2rem; }
         .ticker-chg { font-size: 0.85rem; font-weight: 700; padding: 0.25rem 0.55rem; border-radius: 6px; }
-        .up { color: #34d399; background: rgba(16, 185, 129, 0.12); }
-        .down { color: #f87171; background: rgba(239, 68, 68, 0.12); }
-        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; margin-bottom: 1.5rem; }
+        .up { color: var(--pos-text); background: rgba(16, 185, 129, 0.12); }
+        .down { color: var(--neg-text); background: rgba(239, 68, 68, 0.12); }
+        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem; }
         .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
         .stat-label { font-size: 0.78rem; color: var(--muted); }
         .stat-val { font-size: 1.2rem; font-weight: 700; margin-top: 0.35rem; }
         .stat-sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.25rem; }
-        .pos { color: #34d399; }
-        .neg { color: #f87171; }
+        .pos { color: var(--pos-text); }
+        .neg { color: var(--neg-text); }
+        .chart-card {
+            background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+            padding: 1rem 1.2rem; margin-bottom: 1.25rem;
+        }
+        .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+        .chart-title { font-size: 0.98rem; font-weight: 700; }
+        .chart-sub { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }
+        .chart-wrap { position: relative; width: 100%; height: 230px; }
+        canvas#pnlChart { width: 100%; height: 100%; display: block; cursor: crosshair; }
         .journal-list { display: flex; flex-direction: column; gap: 1rem; }
         .journal-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-        .journal-head { padding: 1rem 1.2rem; background: rgba(30, 41, 59, 0.55); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
+        .journal-head { padding: 1rem 1.2rem; background: var(--card-head); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; cursor: pointer; }
         .journal-date { font-size: 1.02rem; font-weight: 700; }
         .journal-meta { display: flex; gap: 0.9rem; align-items: center; font-size: 0.85rem; color: var(--muted); flex-wrap: wrap; }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
         th, td { padding: 0.7rem 0.9rem; text-align: left; border-top: 1px solid var(--border); white-space: nowrap; }
-        th { color: var(--muted); font-weight: 600; background: rgba(15, 23, 42, 0.55); }
+        th { color: var(--muted); font-weight: 600; background: var(--table-head); }
+        tbody tr { transition: background-color 0.12s; }
+        tbody tr:hover { background: var(--row-hover); }
         .badge { display: inline-block; padding: 0.18rem 0.5rem; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
         .badge-real { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
-        .badge-demo { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+        .badge-demo { background: rgba(245, 158, 11, 0.18); color: #d97706; }
         .panel-box { max-width: 560px; margin: 1.5rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
         .form-row { margin-bottom: 0.9rem; }
         .form-row label.txt { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.3rem; font-weight: 600; }
         .form-row input[type="text"], .form-row input[type="password"] {
             width: 100%; padding: 0.6rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);
         }
-        .check-row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.6rem; background: rgba(15, 23, 42, 0.45); cursor: pointer; }
+        .check-row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.6rem; background: var(--card-head); cursor: pointer; }
         .check-row input { margin-top: 0.2rem; }
         .btn-primary { width: 100%; padding: 0.7rem; border-radius: 8px; border: none; background: var(--blue); color: #fff; font-weight: 700; cursor: pointer; }
         .empty { background: var(--card); border: 1px dashed var(--border); border-radius: 12px; padding: 2.5rem 1rem; text-align: center; color: var(--muted); }
+        /* Custom Theme-Aware Floating Tooltip */
+        #customTooltip {
+            position: fixed;
+            pointer-events: none;
+            z-index: 9999;
+            display: none;
+            min-width: 190px;
+            max-width: 280px;
+            padding: 0.65rem 0.8rem;
+            border-radius: 10px;
+            background: var(--tooltip-bg);
+            border: 1px solid var(--tooltip-border);
+            box-shadow: var(--tooltip-shadow);
+            color: var(--text);
+            font-size: 0.78rem;
+            line-height: 1.45;
+            backdrop-filter: blur(8px);
+        }
+        #customTooltip .tt-title { font-weight: 700; font-size: 0.84rem; margin-bottom: 0.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
+        #customTooltip .tt-row { display: flex; justify-content: space-between; gap: 0.75rem; }
+        #customTooltip .tt-lbl { color: var(--muted); }
     </style>
 </head>
 <body>
+<div id="customTooltip"></div>
 <div class="wrap">
     <div class="topbar">
         <div class="title">
@@ -269,6 +360,7 @@ function fmtPct($val) {
             <p><?php echo htmlspecialchars($privacy['siteSubtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
         </div>
         <div class="tabs">
+            <button type="button" id="themeToggleBtn" class="tab" title="라이트/다크 테마 전환">라이트 모드</button>
             <a href="?mode=all" class="tab <?php echo (!$showSettings && $modeFilter === 'all') ? 'active' : ''; ?>">전체 내역</a>
             <a href="?mode=real" class="tab <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">실전매매</a>
             <?php if (!$hideDemo): ?>
@@ -317,7 +409,7 @@ function fmtPct($val) {
                 <h3 style="margin-top:0;">대시보드 관리자 로그인</h3>
                 <p style="font-size:0.84rem; color:var(--muted);">브릿지 설치 시 지정한 관리 아이디와 비밀번호를 입력하세요.</p>
                 <?php if ($loginError): ?>
-                    <div style="color:#f87171; font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
+                    <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
                 <?php endif; ?>
                 <form method="POST">
                     <input type="hidden" name="redirect_settings" value="1">
@@ -337,7 +429,7 @@ function fmtPct($val) {
                 <h3 style="margin-top:0;">개인 프라이버시 및 홈페이지 설정</h3>
                 <p style="font-size:0.84rem; color:var(--muted);">외부 방문자에게 금액을 가리거나 수익률만 표시하도록 설정할 수 있습니다.</p>
                 <?php if ($saveMessage): ?>
-                    <div style="padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.84rem; margin-bottom:0.9rem;">
+                    <div style="padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.84rem; margin-bottom:0.9rem;">
                         <?php echo htmlspecialchars($saveMessage, ENT_QUOTES, 'UTF-8'); ?>
                     </div>
                 <?php endif; ?>
@@ -387,12 +479,12 @@ function fmtPct($val) {
                         GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
                     </p>
                     <?php if ($updateMessage): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.82rem; margin-bottom:0.75rem;">
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
                             <?php echo htmlspecialchars($updateMessage, ENT_QUOTES, 'UTF-8'); ?>
                         </div>
                     <?php endif; ?>
                     <?php if ($updateError): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:#f87171; font-size:0.82rem; margin-bottom:0.75rem;">
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
                             <?php echo htmlspecialchars($updateError, ENT_QUOTES, 'UTF-8'); ?>
                         </div>
                     <?php endif; ?>
@@ -408,12 +500,12 @@ function fmtPct($val) {
                         기존 Bridge 연결키와 매매일지는 그대로 유지한 채 업비트 API 키만 새로 암호화해 교체합니다.
                     </p>
                     <?php if ($keyUpdateMessage): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:#34d399; font-size:0.82rem; margin-bottom:0.75rem;">
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
                             <?php echo htmlspecialchars($keyUpdateMessage, ENT_QUOTES, 'UTF-8'); ?>
                         </div>
                     <?php endif; ?>
                     <?php if ($keyUpdateError): ?>
-                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:#f87171; font-size:0.82rem; margin-bottom:0.75rem;">
+                        <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
                             <?php echo htmlspecialchars($keyUpdateError, ENT_QUOTES, 'UTF-8'); ?>
                         </div>
                     <?php endif; ?>
@@ -440,7 +532,7 @@ function fmtPct($val) {
             <h3 style="margin-top:0;">비공개 매매일지</h3>
             <p style="font-size:0.84rem; color:var(--muted);">소유자가 매매일지를 비공개로 설정했습니다. 로그인 후 열람할 수 있습니다.</p>
             <?php if ($loginError): ?>
-                <div style="color:#f87171; font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
+                <div style="color:var(--neg-text); font-size:0.84rem; margin-bottom:0.75rem;"><?php echo htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8'); ?></div>
             <?php endif; ?>
             <form method="POST">
                 <div class="form-row">
@@ -504,6 +596,23 @@ function fmtPct($val) {
             </div>
         </div>
 
+        <!-- Visual PnL / Equity Curve Chart -->
+        <div class="chart-card">
+            <div class="chart-head">
+                <div>
+                    <div class="chart-title">수익률 · 자산 변화 그래프</div>
+                    <div class="chart-sub">그래프 위에 마우스를 올리면 일자별 상세 수치와 승률을 확인할 수 있습니다.</div>
+                </div>
+                <div class="tabs">
+                    <button type="button" class="tab active" data-chart-mode="cum">누적 추이</button>
+                    <button type="button" class="tab" data-chart-mode="daily">일별 손익</button>
+                </div>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="pnlChart"></canvas>
+            </div>
+        </div>
+
         <!-- Daily Journal Board -->
         <?php if (empty($journals)): ?>
             <div class="empty">
@@ -548,8 +657,19 @@ function fmtPct($val) {
                                         $isReal = ($tr['mode'] ?? 'real') === 'real';
                                         $pnlAmt = (float) ($tr['pnl_amount'] ?? 0);
                                         $pnlPct = (float) ($tr['pnl_percent'] ?? 0);
+                                        $ttPayload = htmlspecialchars(json_encode([
+                                            'title' => ($tr['symbol'] ?? '') . ' (' . ($isReal ? '실전' : '모의') . ')',
+                                            'time' => $day['date'] . ' ' . $dt->format('H:i:s'),
+                                            'strategy' => (string) ($tr['strategy_name'] ?? ''),
+                                            'prices' => $hideTradeAmt ? '비공개' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)),
+                                            'qty' => $hideTradeAmt ? '비공개' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'),
+                                            'pnlAmt' => $hideTradeAmt ? '비공개' : fmtKrw($pnlAmt),
+                                            'pnlPct' => fmtPct($pnlPct),
+                                            'reason' => (string) ($tr['exit_reason'] ?? ''),
+                                            'isPos' => $pnlPct >= 0
+                                        ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
                                     ?>
-                                    <tr>
+                                    <tr class="trade-hover-row" data-trade-tooltip="<?php echo $ttPayload; ?>">
                                         <td><?php echo $dt->format('H:i:s'); ?></td>
                                         <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
                                         <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
@@ -572,25 +692,283 @@ function fmtPct($val) {
 </div>
 
 <script>
-setInterval(async () => {
-    try {
-        const res = await fetch('?tickers=1');
-        const json = await res.json();
-        if (!Array.isArray(json.tickers)) return;
-        json.tickers.forEach(tk => {
-            const card = document.querySelector(`.ticker-card[data-market="${tk.market}"]`);
-            if (!card) return;
-            const priceEl = card.querySelector('.ticker-price');
-            const chgEl = card.querySelector('.ticker-chg');
-            if (priceEl) priceEl.textContent = Math.round(tk.trade_price).toLocaleString() + '원';
-            if (chgEl) {
-                const r = (tk.signed_change_rate * 100);
-                chgEl.textContent = (r > 0 ? '+' : '') + r.toFixed(2) + '%';
-                chgEl.className = 'ticker-chg ' + (r >= 0 ? 'up' : 'down');
-            }
+(function() {
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('themeToggleBtn');
+    const savedTheme = localStorage.getItem('ipick_bridge_theme') || 'dark';
+    function applyTheme(t) {
+        root.setAttribute('data-theme', t);
+        localStorage.setItem('ipick_bridge_theme', t);
+        if (themeBtn) themeBtn.textContent = t === 'dark' ? '라이트 모드' : '다크 모드';
+        if (typeof drawPnlChart === 'function') drawPnlChart();
+    }
+    applyTheme(savedTheme);
+    if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+            applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
         });
-    } catch {}
-}, 15000);
+    }
+
+    // Live ticker polling
+    setInterval(async () => {
+        try {
+            const res = await fetch('?tickers=1');
+            const json = await res.json();
+            if (!Array.isArray(json.tickers)) return;
+            json.tickers.forEach(tk => {
+                const card = document.querySelector(`.ticker-card[data-market="${tk.market}"]`);
+                if (!card) return;
+                const priceEl = card.querySelector('.ticker-price');
+                const chgEl = card.querySelector('.ticker-chg');
+                if (priceEl) priceEl.textContent = Math.round(tk.trade_price).toLocaleString() + '원';
+                if (chgEl) {
+                    const r = (tk.signed_change_rate * 100);
+                    chgEl.textContent = (r > 0 ? '+' : '') + r.toFixed(2) + '%';
+                    chgEl.className = 'ticker-chg ' + (r >= 0 ? 'up' : 'down');
+                }
+            });
+        } catch {}
+    }, 15000);
+
+    // Custom Theme-Aware Floating Tooltip
+    const tooltipEl = document.getElementById('customTooltip');
+    function showTooltip(html, clientX, clientY) {
+        if (!tooltipEl) return;
+        tooltipEl.innerHTML = html;
+        tooltipEl.style.display = 'block';
+        const pad = 14;
+        const w = tooltipEl.offsetWidth || 220;
+        const h = tooltipEl.offsetHeight || 110;
+        let left = clientX + pad;
+        let top = clientY + pad;
+        if (left + w > window.innerWidth - 10) left = clientX - w - pad;
+        if (top + h > window.innerHeight - 10) top = clientY - h - pad;
+        tooltipEl.style.left = Math.max(8, left) + 'px';
+        tooltipEl.style.top = Math.max(8, top) + 'px';
+    }
+    function hideTooltip() {
+        if (tooltipEl) tooltipEl.style.display = 'none';
+    }
+
+    // Row hover custom tooltips
+    document.querySelectorAll('.trade-hover-row').forEach(row => {
+        row.addEventListener('mousemove', (e) => {
+            try {
+                const d = JSON.parse(row.getAttribute('data-trade-tooltip') || '{}');
+                const cls = d.isPos ? 'pos' : 'neg';
+                showTooltip(
+                    `<div class="tt-title">${d.title}</div>` +
+                    `<div class="tt-row"><span class="tt-lbl">시각</span><span>${d.time}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">전략</span><span>${d.strategy}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">가격</span><span>${d.prices}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">수량</span><span>${d.qty}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">손익금</span><span class="${cls}">${d.pnlAmt}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">수익률</span><span class="${cls}">${d.pnlPct}</span></div>` +
+                    `<div class="tt-row"><span class="tt-lbl">사유</span><span>${d.reason}</span></div>`,
+                    e.clientX, e.clientY
+                );
+            } catch {}
+        });
+        row.addEventListener('mouseleave', hideTooltip);
+    });
+
+    // Interactive PnL / Equity Curve Chart
+    const canvas = document.getElementById('pnlChart');
+    const chartData = <?php echo json_encode($chartSeries, JSON_UNESCAPED_UNICODE); ?>;
+    const hideAmountOnChart = <?php echo $hideSummaryAmt ? 'true' : 'false'; ?>;
+    let chartMode = 'cum';
+    let hoverIdx = -1;
+
+    document.querySelectorAll('[data-chart-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-chart-mode]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            chartMode = btn.getAttribute('data-chart-mode') || 'cum';
+            drawPnlChart();
+        });
+    });
+
+    function getCssVar(name) {
+        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function drawPnlChart() {
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(rect.width * dpr);
+        canvas.height = Math.floor(rect.height * dpr);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const W = rect.width;
+        const H = rect.height;
+        const pad = { top: 18, right: 20, bottom: 28, left: 60 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, W, H);
+
+        if (!chartData || chartData.length === 0) {
+            ctx.fillStyle = getCssVar('--muted');
+            ctx.font = '13px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('거래가 기록되면 이곳에 누적 수익·자산 변화 그래프가 표시됩니다.', W / 2, H / 2);
+            return;
+        }
+
+        const vals = chartData.map(d => {
+            if (hideAmountOnChart) return chartMode === 'cum' ? d.cumPnlPercent : d.dailyPnlPercent;
+            return chartMode === 'cum' ? d.cumPnlAmount : d.dailyPnlAmount;
+        });
+
+        let minV = Math.min(0, ...vals);
+        let maxV = Math.max(0, ...vals);
+        if (minV === maxV) { minV -= 1; maxV += 1; }
+        const span = maxV - minV;
+
+        const yFor = (v) => pad.top + ((maxV - v) / span) * plotH;
+        const xFor = (i) => chartData.length === 1
+            ? pad.left + plotW / 2
+            : pad.left + (i / (chartData.length - 1)) * plotW;
+
+        // Grid lines + Y labels
+        ctx.strokeStyle = getCssVar('--grid-line');
+        ctx.fillStyle = getCssVar('--muted');
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'right';
+        for (let g = 0; g <= 4; g++) {
+            const v = minV + (span * g) / 4;
+            const y = yFor(v);
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y);
+            ctx.lineTo(W - pad.right, y);
+            ctx.stroke();
+            const lbl = hideAmountOnChart ? v.toFixed(1) + '%' : Math.round(v).toLocaleString();
+            ctx.fillText(lbl, pad.left - 8, y + 4);
+        }
+
+        // Zero baseline
+        const zeroY = yFor(0);
+        ctx.strokeStyle = getCssVar('--muted');
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, zeroY);
+        ctx.lineTo(W - pad.right, zeroY);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        const posCol = getCssVar('--pos-text');
+        const negCol = getCssVar('--neg-text');
+        const blueCol = getCssVar('--blue');
+
+        if (chartMode === 'daily') {
+            const barW = Math.max(6, Math.min(34, (plotW / chartData.length) * 0.6));
+            chartData.forEach((d, i) => {
+                const v = vals[i];
+                const x = xFor(i) - barW / 2;
+                const y = yFor(v);
+                const h = Math.abs(zeroY - y);
+                ctx.fillStyle = v >= 0 ? posCol : negCol;
+                ctx.globalAlpha = (i === hoverIdx) ? 1 : 0.82;
+                ctx.fillRect(x, Math.min(y, zeroY), barW, Math.max(2, h));
+            });
+            ctx.globalAlpha = 1;
+        } else {
+            // Area gradient
+            const grad = ctx.createLinearGradient(0, pad.top, 0, H - pad.bottom);
+            grad.addColorStop(0, 'rgba(59, 130, 246, 0.28)');
+            grad.addColorStop(1, 'rgba(59, 130, 246, 0.0)');
+            ctx.beginPath();
+            chartData.forEach((d, i) => {
+                const x = xFor(i), y = yFor(vals[i]);
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.lineTo(xFor(chartData.length - 1), zeroY);
+            ctx.lineTo(xFor(0), zeroY);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // Line
+            ctx.beginPath();
+            chartData.forEach((d, i) => {
+                const x = xFor(i), y = yFor(vals[i]);
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = blueCol;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            // Points
+            chartData.forEach((d, i) => {
+                const x = xFor(i), y = yFor(vals[i]);
+                ctx.beginPath();
+                ctx.arc(x, y, i === hoverIdx ? 5.5 : 3.2, 0, Math.PI * 2);
+                ctx.fillStyle = vals[i] >= 0 ? posCol : negCol;
+                ctx.fill();
+            });
+        }
+
+        // X axis date labels (up to 5)
+        ctx.fillStyle = getCssVar('--muted');
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'center';
+        const step = Math.max(1, Math.ceil(chartData.length / 5));
+        for (let i = 0; i < chartData.length; i += step) {
+            ctx.fillText(chartData[i].date.slice(5), xFor(i), H - 8);
+        }
+
+        // Hover crosshair
+        if (hoverIdx >= 0 && hoverIdx < chartData.length) {
+            const hx = xFor(hoverIdx);
+            ctx.strokeStyle = blueCol;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(hx, pad.top);
+            ctx.lineTo(hx, H - pad.bottom);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+    }
+
+    if (canvas) {
+        canvas.addEventListener('mousemove', (e) => {
+            if (!chartData || chartData.length === 0) return;
+            const rect = canvas.getBoundingClientRect();
+            const padLeft = 60, padRight = 20;
+            const plotW = rect.width - padLeft - padRight;
+            const relX = Math.max(0, Math.min(plotW, e.clientX - rect.left - padLeft));
+            hoverIdx = chartData.length === 1 ? 0 : Math.round((relX / plotW) * (chartData.length - 1));
+            drawPnlChart();
+
+            const d = chartData[hoverIdx];
+            const cumCls = (hideAmountOnChart ? d.cumPnlPercent : d.cumPnlAmount) >= 0 ? 'pos' : 'neg';
+            const dayCls = (hideAmountOnChart ? d.dailyPnlPercent : d.dailyPnlAmount) >= 0 ? 'pos' : 'neg';
+            const fmtVal = (amt, pct) => hideAmountOnChart
+                ? ((pct > 0 ? '+' : '') + pct.toFixed(2) + '%')
+                : ((amt > 0 ? '+' : '') + Math.round(amt).toLocaleString() + '원 (' + (pct > 0 ? '+' : '') + pct.toFixed(2) + '%)');
+
+            showTooltip(
+                `<div class="tt-title">${d.date}</div>` +
+                `<div class="tt-row"><span class="tt-lbl">거래 / 승률</span><span>${d.tradeCount}건 (${d.winRate}%)</span></div>` +
+                `<div class="tt-row"><span class="tt-lbl">당일 손익</span><span class="${dayCls}">${fmtVal(d.dailyPnlAmount, d.dailyPnlPercent)}</span></div>` +
+                `<div class="tt-row"><span class="tt-lbl">누적 손익</span><span class="${cumCls}">${fmtVal(d.cumPnlAmount, d.cumPnlPercent)}</span></div>`,
+                e.clientX, e.clientY
+            );
+        });
+        canvas.addEventListener('mouseleave', () => {
+            hoverIdx = -1;
+            drawPnlChart();
+            hideTooltip();
+        });
+        window.addEventListener('resize', drawPnlChart);
+        drawPnlChart();
+    }
+})();
 </script>
 </body>
 </html>
