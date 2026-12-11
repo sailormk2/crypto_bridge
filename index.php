@@ -17,6 +17,7 @@ $isInstalled = file_exists($configPhpPath) || file_exists($configJsonPath);
 $message = '';
 $error = '';
 $generatedApiKey = '';
+$generatedBridgePublicKey = '';
 
 // Get Server Public IP for Upbit whitelist convenience
 $serverIp = $_SERVER['SERVER_ADDR'] ?? 'Unknown';
@@ -32,45 +33,64 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $passphrase = trim($_POST['passphrase'] ?? '');
     $upbitKey = trim($_POST['upbitKey'] ?? '');
     $upbitSecret = trim($_POST['upbitSecret'] ?? '');
+    $serverPairingKey = trim($_POST['serverPairingKey'] ?? '');
     $customApiKey = trim($_POST['bridgeApiKey'] ?? '');
     $allowedIpsRaw = trim($_POST['allowedIps'] ?? '');
 
     if (!$telegramId || !$passphrase || !$upbitKey || !$upbitSecret) {
         $error = "필수 필드를 모두 입력해주세요.";
     } else {
-        $bridgeApiKey = $customApiKey !== '' ? $customApiKey : Crypto::generateSecret(64);
-        $allowedIps = [];
-        if ($allowedIpsRaw !== '') {
-            foreach (explode(',', $allowedIpsRaw) as $ip) {
-                $ip = trim($ip);
-                if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
-                    $allowedIps[] = $ip;
+        try {
+            if ($serverPairingKey !== '') {
+                $ecdhResult = Crypto::deriveBridgeKeyFromServerToken($serverPairingKey, $telegramId);
+                $bridgeApiKey = $ecdhResult['bridgeApiKey'];
+                $generatedBridgePublicKey = $ecdhResult['bridgePublicKey'];
+            } else {
+                $bridgeApiKey = $customApiKey !== '' ? $customApiKey : Crypto::generateSecret(64);
+            }
+        } catch (Exception $e) {
+            $error = $e->getMessage();
+            $bridgeApiKey = '';
+        }
+
+        if ($error === '') {
+            $allowedIps = [];
+            if ($allowedIpsRaw !== '') {
+                foreach (explode(',', $allowedIpsRaw) as $ip) {
+                    $ip = trim($ip);
+                    if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                        $allowedIps[] = $ip;
+                    }
                 }
             }
-        }
 
-        $config = [
-            'telegramId' => $telegramId,
-            'upbitKey' => Crypto::encrypt($upbitKey, $passphrase),
-            'upbitSecret' => Crypto::encrypt($upbitSecret, $passphrase),
-            'bridgeApiKey' => $bridgeApiKey,
-            'allowedIps' => $allowedIps,
-            'updatedAt' => date('Y-m-d H:i:s')
-        ];
+            $config = [
+                'telegramId' => $telegramId,
+                'upbitKey' => Crypto::encrypt($upbitKey, $passphrase),
+                'upbitSecret' => Crypto::encrypt($upbitSecret, $passphrase),
+                'bridgeApiKey' => $bridgeApiKey,
+                'allowedIps' => $allowedIps,
+                'updatedAt' => date('Y-m-d H:i:s')
+            ];
 
-        $phpExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($config, true) . ";\n";
+            $phpExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($config, true) . ";\n";
 
-        if (!is_dir(__DIR__ . '/data')) {
-            @mkdir(__DIR__ . '/data', 0750, true);
-        }
+            if (!is_dir(__DIR__ . '/data')) {
+                @mkdir(__DIR__ . '/data', 0750, true);
+            }
 
-        if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
-            @chmod($configPhpPath, 0600);
-            $generatedApiKey = $bridgeApiKey;
-            $message = "설치가 완료되었습니다! 아래 Bridge API Key를 지금 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
-            $isInstalled = true;
-        } else {
-            $error = "설정 파일 저장에 실패했습니다. data/ 폴더 권한(755/750)을 확인하세요.";
+            if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
+                @chmod($configPhpPath, 0600);
+                if ($generatedBridgePublicKey !== '') {
+                    $message = "ECDH 보안 페어링 설치가 완료되었습니다! 아래 Bridge Public Key(IPB1:...)를 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
+                } else {
+                    $generatedApiKey = $bridgeApiKey;
+                    $message = "설치가 완료되었습니다! 아래 Bridge API Key를 지금 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
+                }
+                $isInstalled = true;
+            } else {
+                $error = "설정 파일 저장에 실패했습니다. data/ 폴더 권한(755/750)을 확인하세요.";
+            }
         }
     }
 }
@@ -185,6 +205,13 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
             <div class="alert alert-error"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
         <?php endif; ?>
 
+        <?php if ($generatedBridgePublicKey): ?>
+            <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); padding: 1rem; border-radius: 8px; margin-bottom: 1.2rem;">
+                <strong style="color: #34d399; font-size: 0.85rem;">Bridge Public Key (ECDH 계산용 - 클릭하여 복사 후 아이봇에 입력):</strong>
+                <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('Bridge Public Key가 복사되었습니다!');"><?php echo htmlspecialchars($generatedBridgePublicKey, ENT_QUOTES, 'UTF-8'); ?></div>
+            </div>
+        <?php endif; ?>
+
         <?php if ($generatedApiKey): ?>
             <div style="background: rgba(234, 179, 8, 0.1); border: 1px solid rgba(234, 179, 8, 0.35); padding: 1rem; border-radius: 8px; margin-bottom: 1.2rem;">
                 <strong style="color: #facc15; font-size: 0.85rem;">Bridge API Key (1회만 표시됨 - 클릭하여 복사):</strong>
@@ -222,8 +249,12 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
                     <input type="password" name="upbitSecret" required>
                 </div>
                 <div class="form-group">
-                    <label>Bridge API Key (비워두면 64자리 보안키 자동 생성)</label>
-                    <input type="text" name="bridgeApiKey" placeholder="비워두면 자동 생성됩니다">
+                    <label>아이봇 연결 공개키 (권장 - 아이봇 설정에서 발급한 IPK1:...)</label>
+                    <input type="text" name="serverPairingKey" placeholder="IPK1:... (입력 시 서로 다른 키쌍으로 암호화 파생)">
+                </div>
+                <div class="form-group">
+                    <label>수동 Bridge API Key (연결 공개키 미사용 시에만, 비워두면 자동 생성)</label>
+                    <input type="text" name="bridgeApiKey" placeholder="연결 공개키 입력 시 비워두세요">
                 </div>
                 <div class="form-group">
                     <label>허용할 메인 서버 IP (선택, 쉼표로 구분)</label>
