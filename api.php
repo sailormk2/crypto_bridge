@@ -78,8 +78,8 @@ function checkAndRecordRateLimit($ip, $isFailure = false) {
             $entry = ['count' => 1, 'firstAt' => $now, 'blockedUntil' => 0];
         } else {
             $entry['count'] = ($entry['count'] ?? 0) + 1;
-            if ($entry['count'] >= 10) {
-                $entry['blockedUntil'] = $now + 900; // 15 min block
+            if ($entry['count'] >= 30) {
+                $entry['blockedUntil'] = $now + 300; // 5 min block
             }
         }
         $data[$ip] = $entry;
