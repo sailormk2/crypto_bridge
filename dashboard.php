@@ -384,6 +384,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
         .stat-sub { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
         .pos { color: var(--pos-text); }
         .neg { color: var(--neg-text); }
+        .blind-mask { display: inline-block; filter: blur(4px); opacity: 0.55; user-select: none; letter-spacing: 1px; }
 
         .chart-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1.25rem; }
         .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
@@ -496,9 +497,6 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <a href="?mode=demo" class="nav-item <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">🧪 모의거래</a>
                 <?php endif; ?>
                 <?php if ($isLoggedIn): ?>
-                    <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="nav-item">
-                        <?php echo $previewPublic ? '💰 내 금액 보기' : '👁️ 공개화면 미리보기'; ?>
-                    </a>
                     <a href="?settings=1" class="nav-item <?php echo $showSettings ? 'active' : ''; ?>">⚙️ 개인 설정</a>
                     <form method="POST" style="margin:0;">
                         <button type="submit" name="logout" value="1" class="nav-item">🚪 로그아웃</button>
@@ -523,11 +521,6 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
             </div>
         </div>
         <div style="display:flex; align-items:center; gap:0.45rem;">
-            <?php if ($isLoggedIn): ?>
-                <a href="?mode=<?php echo $modeFilter; ?><?php echo $previewPublic ? '' : '&preview=public'; ?>" class="tab" style="padding:0.35rem 0.6rem;font-size:0.74rem;">
-                    <?php echo $previewPublic ? '💰 내 금액' : '👁️ 미리보기'; ?>
-                </a>
-            <?php endif; ?>
             <button type="button" class="theme-emoji-btn js-theme-toggle" style="width:34px;height:34px;" title="라이트/다크 테마 전환">☀️</button>
         </div>
     </header>
@@ -728,7 +721,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <div class="stat-label">오늘 성과</div>
                     <?php if ($hideSummaryAmt): ?>
                         <div class="stat-val <?php echo ($summary['todayPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
-                        <div class="stat-sub">금액 비공개</div>
+                        <div class="stat-sub"><span class="blind-mask">••••••원</span></div>
                     <?php else: ?>
                         <div class="stat-val <?php echo ($summary['todayPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['todayPnlAmount'] ?? 0); ?></div>
                         <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['todayPnlPercent'] ?? 0); ?></div>
@@ -738,7 +731,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <div class="stat-label">이번 주 성과</div>
                     <?php if ($hideSummaryAmt): ?>
                         <div class="stat-val <?php echo ($summary['weekPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
-                        <div class="stat-sub">금액 비공개</div>
+                        <div class="stat-sub"><span class="blind-mask">••••••원</span></div>
                     <?php else: ?>
                         <div class="stat-val <?php echo ($summary['weekPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['weekPnlAmount'] ?? 0); ?></div>
                         <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['weekPnlPercent'] ?? 0); ?></div>
@@ -748,7 +741,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <div class="stat-label">이번 달 성과</div>
                     <?php if ($hideSummaryAmt): ?>
                         <div class="stat-val <?php echo ($summary['monthPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
-                        <div class="stat-sub">금액 비공개</div>
+                        <div class="stat-sub"><span class="blind-mask">••••••원</span></div>
                     <?php else: ?>
                         <div class="stat-val <?php echo ($summary['monthPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['monthPnlAmount'] ?? 0); ?></div>
                         <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['monthPnlPercent'] ?? 0); ?></div>
@@ -758,7 +751,7 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                     <div class="stat-label">올해 누적 성과</div>
                     <?php if ($hideSummaryAmt): ?>
                         <div class="stat-val <?php echo ($summary['yearPnlPercent'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
-                        <div class="stat-sub">금액 비공개</div>
+                        <div class="stat-sub"><span class="blind-mask">••••••원</span></div>
                     <?php else: ?>
                         <div class="stat-val <?php echo ($summary['yearPnlAmount'] ?? 0) >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtKrw($summary['yearPnlAmount'] ?? 0); ?></div>
                         <div class="stat-sub">누적 수익률 <?php echo fmtPct($summary['yearPnlPercent'] ?? 0); ?></div>
@@ -849,9 +842,9 @@ $logoSvg = '<div style="position:relative;width:100%;height:100%;">
                                             <td><span class="badge <?php echo $isReal ? 'badge-real' : 'badge-demo'; ?>"><?php echo $isReal ? '실전' : '모의'; ?></span></td>
                                             <td><strong><?php echo htmlspecialchars((string) ($tr['symbol'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></strong></td>
                                             <td><?php echo htmlspecialchars((string) ($tr['strategy_name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
-                                            <td><?php echo $hideTradeAmt ? '*** → ***' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
-                                            <td><?php echo $hideTradeAmt ? '***' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
-                                            <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '***' : fmtKrw($pnlAmt); ?></td>
+                                            <td><?php echo $hideTradeAmt ? '<span class="blind-mask">•••• → ••••</span>' : (number_format((float) ($tr['entry_price'] ?? 0), 2) . ' → ' . number_format((float) ($tr['exit_price'] ?? 0), 2)); ?></td>
+                                            <td><?php echo $hideTradeAmt ? '<span class="blind-mask">••••</span>' : rtrim(rtrim(number_format((float) ($tr['quantity'] ?? 0), 6), '0'), '.'); ?></td>
+                                            <td class="<?php echo $pnlAmt >= 0 ? 'pos' : 'neg'; ?>"><?php echo $hideTradeAmt ? '<span class="blind-mask">••••••원</span>' : fmtKrw($pnlAmt); ?></td>
                                             <td class="<?php echo $pnlPct >= 0 ? 'pos' : 'neg'; ?>"><?php echo fmtPct($pnlPct); ?></td>
                                             <td style="color:var(--muted);"><?php echo htmlspecialchars((string) ($tr['exit_reason'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
                                         </tr>
