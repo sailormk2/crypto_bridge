@@ -266,9 +266,14 @@ switch ($action) {
     case 'verify':
         $res = $upbit->getBalances();
         if ($res['status'] !== 200 || !is_array($res['data']) || isset($res['data']['error'])) {
-            respondJson(mapHttpStatus($res['status']), [
+            $upbitErr = formatUpbitError($res['data'], $res['status']);
+            respondJson(200, [
                 'success' => false,
-                'error' => formatUpbitError($res['data'], $res['status']),
+                'bridgeConnected' => true,
+                'upbitVerified' => false,
+                'hmacEnabled' => ($bridgeApiKey !== ''),
+                'error' => '브릿지 연결은 성공했으나 업비트 API 오류: ' . $upbitErr,
+                'upbitError' => $upbitErr,
                 'rateLimit' => $res['rateLimit'] ?? null
             ]);
         }
@@ -282,6 +287,8 @@ switch ($action) {
         }
         respondJson(200, [
             'success' => true,
+            'bridgeConnected' => true,
+            'upbitVerified' => true,
             'message' => 'Bridge connected and authenticated',
             'hmacEnabled' => ($bridgeApiKey !== ''),
             'balances' => ['KRW' => $krwBalance, 'USDT' => $usdtBalance],
