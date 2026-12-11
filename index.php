@@ -1,0 +1,237 @@
+<?php
+/**
+ * iPick Bridge - Bridge Setup & Info (v2.0 Hardened)
+ * Saves configuration to PHP-guarded data/config.php and generates a 64-hex Bridge API Key.
+ */
+require_once __DIR__ . '/utils/crypto.php';
+
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Cache-Control: post-check=0, pre-check=0", false);
+header("Pragma: no-cache");
+
+$configPhpPath = __DIR__ . '/data/config.php';
+$configJsonPath = __DIR__ . '/data/config.json';
+clearstatcache();
+$isInstalled = file_exists($configPhpPath) || file_exists($configJsonPath);
+
+$message = '';
+$error = '';
+$generatedApiKey = '';
+
+// Get Server Public IP for Upbit whitelist convenience
+$serverIp = $_SERVER['SERVER_ADDR'] ?? 'Unknown';
+$externalIp = @file_get_contents('https://api.ipify.org');
+if ($externalIp) {
+    $serverIp = trim($externalIp);
+}
+
+if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $error = "이미 설정이 완료된 상태입니다. 재설정하려면 서버에서 data/config.php (또는 config.json) 파일을 삭제하세요.";
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['setup'])) {
+    $telegramId = trim($_POST['telegramId'] ?? '');
+    $passphrase = trim($_POST['passphrase'] ?? '');
+    $upbitKey = trim($_POST['upbitKey'] ?? '');
+    $upbitSecret = trim($_POST['upbitSecret'] ?? '');
+    $customApiKey = trim($_POST['bridgeApiKey'] ?? '');
+    $allowedIpsRaw = trim($_POST['allowedIps'] ?? '');
+
+    if (!$telegramId || !$passphrase || !$upbitKey || !$upbitSecret) {
+        $error = "필수 필드를 모두 입력해주세요.";
+    } else {
+        $bridgeApiKey = $customApiKey !== '' ? $customApiKey : Crypto::generateSecret(64);
+        $allowedIps = [];
+        if ($allowedIpsRaw !== '') {
+            foreach (explode(',', $allowedIpsRaw) as $ip) {
+                $ip = trim($ip);
+                if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    $allowedIps[] = $ip;
+                }
+            }
+        }
+
+        $config = [
+            'telegramId' => $telegramId,
+            'upbitKey' => Crypto::encrypt($upbitKey, $passphrase),
+            'upbitSecret' => Crypto::encrypt($upbitSecret, $passphrase),
+            'bridgeApiKey' => $bridgeApiKey,
+            'allowedIps' => $allowedIps,
+            'updatedAt' => date('Y-m-d H:i:s')
+        ];
+
+        $phpExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($config, true) . ";\n";
+
+        if (!is_dir(__DIR__ . '/data')) {
+            @mkdir(__DIR__ . '/data', 0750, true);
+        }
+
+        if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
+            @chmod($configPhpPath, 0600);
+            $generatedApiKey = $bridgeApiKey;
+            $message = "설치가 완료되었습니다! 아래 Bridge API Key를 지금 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
+            $isInstalled = true;
+        } else {
+            $error = "설정 파일 저장에 실패했습니다. data/ 폴더 권한(755/750)을 확인하세요.";
+        }
+    }
+}
+
+$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$basePath = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+$endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $basePath . '/api.php';
+?>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iPick Bridge | Setup</title>
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --primary: #3b82f6;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --border: #334155;
+            --success: #10b981;
+            --error: #ef4444;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+        .container {
+            background-color: var(--bg-secondary);
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+            width: 100%;
+            max-width: 480px;
+            border: 1px solid var(--border);
+        }
+        h1 { font-size: 1.45rem; margin: 0 0 0.35rem 0; display: flex; align-items: center; gap: 0.5rem; }
+        p { color: var(--text-secondary); font-size: 0.88rem; margin: 0 0 1.25rem 0; }
+        .form-group { margin-bottom: 0.9rem; }
+        label { display: block; margin-bottom: 0.3rem; font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); }
+        input {
+            width: 100%;
+            padding: 0.6rem 0.75rem;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            box-sizing: border-box;
+            font-size: 0.92rem;
+        }
+        input:focus { outline: none; border-color: var(--primary); }
+        button {
+            width: 100%;
+            padding: 0.75rem;
+            border-radius: 6px;
+            border: none;
+            background-color: var(--primary);
+            color: white;
+            font-weight: 700;
+            cursor: pointer;
+            margin-top: 0.5rem;
+        }
+        button:hover { opacity: 0.92; }
+        .alert { padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem; font-size: 0.86rem; line-height: 1.45; }
+        .alert-success { background: rgba(16, 185, 129, 0.12); color: var(--success); border: 1px solid rgba(16, 185, 129, 0.3); }
+        .alert-error { background: rgba(239, 68, 68, 0.12); color: var(--error); border: 1px solid rgba(239, 68, 68, 0.3); }
+        .status-badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.7rem; font-weight: bold; text-transform: uppercase; }
+        .status-on { background: var(--success); color: var(--bg-primary); }
+        .status-off { background: var(--border); color: var(--text-secondary); }
+        .copy-box {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            padding: 0.6rem 0.75rem;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 0.82rem;
+            word-break: break-all;
+            cursor: pointer;
+            margin-top: 0.35rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>iPick Bridge v2.0
+            <span class="status-badge <?php echo $isInstalled ? 'status-on' : 'status-off'; ?>">
+                <?php echo $isInstalled ? 'Locked' : 'Not Setup'; ?>
+            </span>
+        </h1>
+        <p>외부 신호를 HMAC 보안 인증을 거쳐 거래소 주문으로 연결하는 브릿지 서버입니다.</p>
+
+        <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); padding: 0.8rem; border-radius: 8px; margin-bottom: 1.2rem; font-size: 0.86rem; color: var(--primary);">
+            <strong>[거래소 화이트리스트용] 브릿지 서버 IP:</strong><br>
+            <span style="font-size: 1.1rem; font-weight: bold; user-select: all; cursor: pointer;" onclick="navigator.clipboard.writeText(this.innerText); alert('IP가 복사되었습니다!');"><?php echo htmlspecialchars($serverIp, ENT_QUOTES, 'UTF-8'); ?></span>
+            <div style="font-size: 0.75rem; margin-top: 0.35rem; color: var(--text-secondary);">* 클릭하여 복사 후 업비트 API 허용 IP에 등록하세요.</div>
+        </div>
+
+        <?php if ($message): ?>
+            <div class="alert alert-success"><?php echo htmlspecialchars($message, ENT_QUOTES, 'UTF-8'); ?></div>
+        <?php endif; ?>
+
+        <?php if ($error): ?>
+            <div class="alert alert-error"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
+        <?php endif; ?>
+
+        <?php if ($generatedApiKey): ?>
+            <div style="background: rgba(234, 179, 8, 0.1); border: 1px solid rgba(234, 179, 8, 0.35); padding: 1rem; border-radius: 8px; margin-bottom: 1.2rem;">
+                <strong style="color: #facc15; font-size: 0.85rem;">Bridge API Key (1회만 표시됨 - 클릭하여 복사):</strong>
+                <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('Bridge API Key가 복사되었습니다!');"><?php echo htmlspecialchars($generatedApiKey, ENT_QUOTES, 'UTF-8'); ?></div>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($isInstalled): ?>
+            <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); padding: 1.25rem; border-radius: 8px; text-align: center; margin-bottom: 1.25rem;">
+                <h3 style="margin: 0 0 0.5rem 0; color: var(--success);">설정이 완료되어 잠금 처리되었습니다</h3>
+                <p style="margin: 0; color: var(--text-secondary); font-size: 0.82rem;">
+                    설정을 변경하려면 서버에서 <code>ipick_bridge/data/config.php</code> 파일을 삭제하세요.
+                </p>
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 1rem;">
+                <strong>API Endpoint (POST):</strong>
+                <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('Endpoint URL이 복사되었습니다!');"><?php echo htmlspecialchars($endpointUrl, ENT_QUOTES, 'UTF-8'); ?></div>
+            </div>
+        <?php else: ?>
+            <form method="POST">
+                <div class="form-group">
+                    <label>텔레그램 ID</label>
+                    <input type="text" name="telegramId" placeholder="예: 12345678" required>
+                </div>
+                <div class="form-group">
+                    <label>복호화 암호 (Passphrase)</label>
+                    <input type="password" name="passphrase" placeholder="키 암호화에 사용할 비밀번호" required>
+                </div>
+                <div class="form-group">
+                    <label>Upbit Access Key</label>
+                    <input type="text" name="upbitKey" required>
+                </div>
+                <div class="form-group">
+                    <label>Upbit Secret Key</label>
+                    <input type="password" name="upbitSecret" required>
+                </div>
+                <div class="form-group">
+                    <label>Bridge API Key (비워두면 64자리 보안키 자동 생성)</label>
+                    <input type="text" name="bridgeApiKey" placeholder="비워두면 자동 생성됩니다">
+                </div>
+                <div class="form-group">
+                    <label>허용할 메인 서버 IP (선택, 쉼표로 구분)</label>
+                    <input type="text" name="allowedIps" placeholder="예: 1.2.3.4, 5.6.7.8 (비워두면 모든 IP 허용)">
+                </div>
+                <button type="submit" name="setup">설치 완료하기</button>
+            </form>
+        <?php endif; ?>
+    </div>
+</body>
+</html>

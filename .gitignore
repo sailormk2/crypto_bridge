@@ -1,0 +1,7 @@
+data/config.php
+data/config.json
+data/nonces.json
+data/rate_limit.json
+*.log
+.DS_Store
+ipick_bridge.zip
