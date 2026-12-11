@@ -207,19 +207,33 @@ function fmtPct($val) {
     return $sign . number_format($num, 2) . '%';
 }
 
-$logoSvg = '<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;">
-    <defs><linearGradient id="bgGradLogo" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="#10b981"/><stop offset="60%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/>
-    </linearGradient></defs>
-    <rect width="100" height="100" rx="22" fill="url(#bgGradLogo)"/>
-    <rect x="1" y="1" width="98" height="98" rx="21" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
-    <path d="M50 4L92 26V74L50 96L8 74V26L50 4Z" stroke="#ffffff" stroke-width="6.5" stroke-linejoin="round"/>
-    <path d="M22 62V70L32 75.5V56L22 62Z" fill="rgba(255,255,255,0.9)"/>
-    <path d="M38 48V72L56 81.5V38L38 48Z" fill="#ffffff"/>
-    <path d="M38 48L56 38L74 48L56 58L38 48Z" fill="#ffffff" opacity="0.95"/>
-    <path d="M60 32V63L72 69V25.5L60 32Z" fill="#d1fae5"/>
-    <circle cx="50" cy="18" r="6.5" fill="#ffffff"/>
-</svg>';
+$logoSvg = '<div style="position:relative;width:100%;height:100%;">
+    <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;border-radius:inherit;">
+        <defs><linearGradient id="bgGradLogo" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#10b981"/><stop offset="60%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/>
+        </linearGradient></defs>
+        <rect width="100" height="100" rx="22" fill="url(#bgGradLogo)"/>
+        <rect x="1" y="1" width="98" height="98" rx="21" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+        <path d="M50 4L92 26V74L50 96L8 74V26L50 4Z" stroke="#ffffff" stroke-width="6.5" stroke-linejoin="round"/>
+        <path d="M22 62V70L32 75.5V56L22 62Z" fill="rgba(255,255,255,0.9)"/>
+        <path d="M38 48V72L56 81.5V38L38 48Z" fill="#ffffff"/>
+        <path d="M38 48L56 38L74 48L56 58L38 48Z" fill="#ffffff" opacity="0.95"/>
+        <path d="M60 32V63L72 69V25.5L60 32Z" fill="#d1fae5"/>
+        <circle cx="50" cy="18" r="6.5" fill="#ffffff"/>
+    </svg>
+    <span style="position:absolute;right:-5px;bottom:-5px;width:44%;height:44%;min-width:16px;min-height:16px;border-radius:7px;background:linear-gradient(135deg,#2563eb,#1d4ed8);border:2px solid var(--bg);display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,0.4);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:72%;height:72%;display:block;">
+            <path d="M2 15h20"/>
+            <path d="M5 15V8"/>
+            <path d="M19 15V8"/>
+            <path d="M5 10c3.5 3 10.5 3 14 0"/>
+            <path d="M2 15c2.5 0 3.5 3 6 3"/>
+            <path d="M22 15c-2.5 0-3.5 3-6 3"/>
+            <path d="M9 15v3"/>
+            <path d="M15 15v3"/>
+        </svg>
+    </span>
+</div>';
 ?>
 <!DOCTYPE html>
 <html lang="ko" data-theme="dark">
@@ -304,7 +318,7 @@ $logoSvg = '<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000
         }
         .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 1.5rem; }
         .brand-left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
-        .logo-box { width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; overflow: hidden; }
+        .logo-box { width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; overflow: visible; }
         .brand-name { font-weight: 800; font-size: 0.98rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .brand-sub { font-size: 0.72rem; color: var(--muted); }
         .theme-emoji-btn {
@@ -347,7 +361,7 @@ $logoSvg = '<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000
             gap: 1rem;
         }
         .hero-left { display: flex; align-items: center; gap: 1rem; min-width: 0; }
-        .hero-logo { width: 54px; height: 54px; flex-shrink: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 20px rgba(16, 185, 129, 0.25); }
+        .hero-logo { width: 54px; height: 54px; flex-shrink: 0; border-radius: 14px; overflow: visible; box-shadow: 0 8px 20px rgba(16, 185, 129, 0.25); }
         .hero-badge { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--pos-text); margin-bottom: 0.3rem; }
         .hero-title { margin: 0; font-size: 1.32rem; font-weight: 800; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
         .hero-desc { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
