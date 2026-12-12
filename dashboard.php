@@ -881,7 +881,7 @@ function renderLogoSvg($suffix = 'main')
             <section class="wallet-panel" aria-labelledby="wallet-title">
                 <div class="wallet-heading"><div><span class="wallet-eyebrow">UPBIT WALLET</span><h2 id="wallet-title">내 지갑</h2><p>브릿지에 연결된 업비트 실전 자산을 확인합니다.</p></div><span class="wallet-badge">🔒 로그인 전용</span></div>
                 <div class="wallet-auth" id="wallet-unlock" <?php echo $walletUnlocked ? 'hidden' : ''; ?>>
-                    <div><strong>지갑 잔고 조회</strong><p>로그인 중 한 번만 복호화 암호를 입력해 주세요.</p></div>
+                    <div><strong>지갑 잔고 조회</strong><p>기존 로그인 세션이거나 로그인 암호와 복호화 암호가 다르면 로그인 중 한 번 입력해 주세요.</p></div>
                     <form id="wallet-form" autocomplete="off"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>"><input type="hidden" name="wallet_balance" value="1"><label class="wallet-sr-only" for="wallet-passphrase">복호화 암호</label><input id="wallet-passphrase" name="wallet_passphrase" type="password" autocomplete="off" placeholder="복호화 암호" required><button type="submit" class="btn-primary">잔고 조회</button></form>
                 </div>
                 <p id="wallet-status" role="status" aria-live="polite" class="wallet-status"><?php echo $walletUnlocked ? '지갑을 불러오는 중입니다.' : '복호화 암호를 입력하면 보유 자산을 확인할 수 있습니다.'; ?></p>
@@ -1831,13 +1831,24 @@ document.querySelectorAll('.bridge-logout-form').forEach(function (form) { form.
             document.getElementById('wallet-total').textContent = format(total, 0) + '원';
             document.getElementById('wallet-total-note').textContent = missing ? '시세 미확인 ' + missing + '개 자산 제외' : '원화 및 보유 코인 평가금액';
             var list = document.getElementById('wallet-assets');
-            if (!accounts.length) { var empty = document.createElement('p'); empty.textContent = '보유 자산이 없습니다.'; list.appendChild(empty); }
-            accounts.forEach(function (item) {
-                var card = document.createElement('div'); card.className = 'wallet-asset';
-                [[item.currency === 'KRW' ? '원화' : '자산', item.currency], ['보유 수량', format(item.balance + item.locked, 8)], ['사용 가능', format(item.balance, 8)], ['주문 중', format(item.locked, 8)], ['평균 매수가 (' + item.unitCurrency + ')', item.currency === 'KRW' || item.avgBuyPrice <= 0 ? '—' : format(item.avgBuyPrice, 8)], ['평가금액', item.krwPrice === null ? '시세 없음' : format((item.balance + item.locked) * item.krwPrice, 0) + '원']].forEach(function (field) {
-                    var cell = document.createElement('div'), label = document.createElement('span'), value = document.createElement('strong'); label.textContent = field[0]; value.textContent = field[1]; cell.append(label, value); card.appendChild(cell);
+            var signature = accounts.map(function (item) { return item.currency; }).join('|');
+            if (list.dataset.signature !== signature || list.children.length !== accounts.length) {
+                list.replaceChildren();
+                list.dataset.signature = signature;
+                if (!accounts.length) { var empty = document.createElement('p'); empty.textContent = '보유 자산이 없습니다.'; list.appendChild(empty); }
+                accounts.forEach(function () {
+                    var card = document.createElement('div'); card.className = 'wallet-asset';
+                    for (var i = 0; i < 6; i++) { var cell = document.createElement('div'); cell.append(document.createElement('span'), document.createElement('strong')); card.appendChild(cell); }
+                    list.appendChild(card);
                 });
-                list.appendChild(card);
+            }
+            accounts.forEach(function (item, index) {
+                var fields = [[item.currency === 'KRW' ? '원화' : '자산', item.currency], ['보유 수량', format(item.balance + item.locked, 8)], ['사용 가능', format(item.balance, 8)], ['주문 중', format(item.locked, 8)], ['평균 매수가 (' + item.unitCurrency + ')', item.currency === 'KRW' || item.avgBuyPrice <= 0 ? '—' : format(item.avgBuyPrice, 8)], ['평가금액', item.krwPrice === null ? '시세 없음' : format((item.balance + item.locked) * item.krwPrice, 0) + '원']];
+                fields.forEach(function (field, i) {
+                    var cell = list.children[index].children[i];
+                    if (cell.firstElementChild.textContent !== field[0]) cell.firstElementChild.textContent = field[0];
+                    if (cell.lastElementChild.textContent !== field[1]) cell.lastElementChild.textContent = field[1];
+                });
             });
     }
     function connectPrices() {
