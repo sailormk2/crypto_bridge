@@ -152,6 +152,19 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_up
     $showSettings = true;
 }
 
+// 비동기 업데이트는 페이지 이동 없이 결과만 반환한다.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bridge_update_ajax']) && (isset($_POST['check_update']) || isset($_POST['run_update']))) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    if (!$isLoggedIn) {
+        http_response_code(401);
+        echo json_encode(['success' => false, 'error' => '관리자 로그인이 필요합니다.'], JSON_UNESCAPED_UNICODE);
+    } else {
+        echo json_encode(['success' => $updateError === '', 'message' => $updateMessage, 'error' => $updateError, 'version' => BridgeUpdater::getCurrentVersion()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_upbit_keys'])) {
     $pass = trim((string) ($_POST['key_passphrase'] ?? ''));
     $newAccess = trim((string) ($_POST['new_upbit_key'] ?? ''));
@@ -830,22 +843,15 @@ function renderLogoSvg($suffix = 'main')
                         <p style="font-size:0.82rem; color:var(--muted);">자동 확인: <?php echo htmlspecialchars($autoLabels[$autoUpdateState['result'] ?? ''] ?? '확인 중', ENT_QUOTES, 'UTF-8'); ?> (<?php echo htmlspecialchars(date('Y-m-d H:i', (int) $autoUpdateState['lastAttempt']), ENT_QUOTES, 'UTF-8'); ?>)
                         <?php if (!empty($autoUpdateState['error'])): ?> — <?php echo htmlspecialchars($autoUpdateState['error'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></p>
                         <?php endif; ?>
-                        <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>)</h4>
+                        <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<span id="bridge-current-version"><?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?></span>)</h4>
                         <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
                             GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
                         </p>
-                        <?php if ($updateMessage): ?>
-                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.15); color:var(--pos-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                                <?php echo htmlspecialchars($updateMessage, ENT_QUOTES, 'UTF-8'); ?>
-                            </div>
-                        <?php endif; ?>
-                        <?php if ($updateError): ?>
-                            <div style="padding:0.6rem 0.8rem; border-radius:8px; background:rgba(239,68,68,0.15); color:var(--neg-text); font-size:0.82rem; margin-bottom:0.75rem;">
-                                <?php echo htmlspecialchars($updateError, ENT_QUOTES, 'UTF-8'); ?>
-                            </div>
-                        <?php endif; ?>
-                        <form method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
-                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <div id="bridge-update-result" role="status" aria-live="polite" <?php echo ($updateMessage || $updateError) ? '' : 'hidden'; ?> style="padding:0.6rem 0.8rem; border-radius:8px; background:<?php echo $updateError ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'; ?>; color:var(<?php echo $updateError ? '--neg-text' : '--pos-text'; ?>); font-size:0.82rem; margin-bottom:0.75rem;">
+                            <?php echo htmlspecialchars($updateError ?: $updateMessage, ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                        <form id="bridge-update-form" method="POST" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                             <button type="submit" name="check_update" value="1" class="tab" style="flex:1;">최신 버전 확인</button>
                             <button type="submit" name="run_update" value="1" class="btn-primary" style="flex:1;">최신 버전으로 자동 업데이트</button>
                         </form>
@@ -1663,6 +1669,40 @@ function renderLogoSvg($suffix = 'main')
                 rows.forEach(r => tbody.appendChild(r));
             });
         });
+    });
+})();
+</script>
+<script>
+(function () {
+    var form = document.getElementById('bridge-update-form');
+    if (!form || !window.fetch) return;
+    form.addEventListener('submit', async function (event) {
+        var button = event.submitter;
+        if (!button || !button.name) return;
+        event.preventDefault();
+        var result = document.getElementById('bridge-update-result');
+        var buttons = form.querySelectorAll('button');
+        var data = new FormData(form);
+        data.append(button.name, button.value);
+        data.append('bridge_update_ajax', '1');
+        buttons.forEach(function (item) { item.disabled = true; });
+        result.hidden = false;
+        result.style.background = 'rgba(16,185,129,0.15)';
+        result.style.color = 'var(--pos-text)';
+        result.textContent = button.name === 'run_update' ? '업데이트 중입니다…' : '최신 버전을 확인하고 있습니다…';
+        try {
+            var response = await fetch(window.location.href, {method: 'POST', body: data, credentials: 'same-origin', cache: 'no-store'});
+            var payload = await response.json();
+            if (!response.ok || !payload.success) throw new Error(payload.error || '요청을 처리하지 못했습니다.');
+            result.textContent = payload.message;
+            document.getElementById('bridge-current-version').textContent = payload.version;
+        } catch (error) {
+            result.style.background = 'rgba(239,68,68,0.15)';
+            result.style.color = 'var(--neg-text)';
+            result.textContent = error.message || '요청을 처리하지 못했습니다.';
+        } finally {
+            buttons.forEach(function (item) { item.disabled = false; });
+        }
     });
 })();
 </script>
