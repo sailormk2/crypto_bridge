@@ -81,7 +81,7 @@ $keyUpdateError = '';
 $showSettings = isset($_GET['settings']);
 
 if (isset($_POST['logout'])) {
-    unset($_SESSION['ipick_dash_admin']);
+    unset($_SESSION['ipick_dash_admin'], $_SESSION['wallet_keys'], $_SESSION['wallet_attempt']);
     $isLoggedIn = false;
     $showSettings = false;
 }
@@ -112,6 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dash_login'])) {
         $loginState = ['count' => 0, 'since' => time()];
         session_regenerate_id(true);
         $_SESSION['ipick_dash_admin'] = true;
+        unset($_SESSION['wallet_keys']);
+        $loginAccess = Crypto::decrypt($config['upbitKey'] ?? '', $inputPass);
+        $loginSecret = Crypto::decrypt($config['upbitSecret'] ?? '', $inputPass);
+        if ($loginAccess && $loginSecret) {
+            $_SESSION['wallet_keys'] = ['access' => $loginAccess, 'secret' => $loginSecret, 'configHash' => hash('sha256', ($config['upbitKey'] ?? '') . '|' . ($config['upbitSecret'] ?? ''))];
+        }
+        unset($loginAccess, $loginSecret, $inputPass, $_POST['dash_pass']);
         $isLoggedIn = true;
         if (isset($_POST['redirect_settings']) && $_POST['redirect_settings'] === '1') {
             $showSettings = true;
@@ -196,6 +203,7 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update
             $phpExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export($config, true) . ";\n";
             if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
                 @chmod($configPhpPath, 0600);
+                unset($_SESSION['wallet_keys']);
                 @unlink(__DIR__ . '/data/rate_limit.json');
                 $keyUpdateMessage = '새 Upbit API 키가 암호화되어 저장되었습니다! 이제 아이봇에서 연결 테스트를 누르세요.';
             } else {
@@ -210,18 +218,28 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['wallet_balance'])) {
     header('Content-Type: application/json; charset=utf-8');
     if (!$isLoggedIn) { http_response_code(403); echo json_encode(['success' => false, 'error' => '로그인이 필요합니다.'], JSON_UNESCAPED_UNICODE); exit; }
-    $attempt = $_SESSION['wallet_attempt'] ?? ['count' => 0, 'since' => time()];
-    if (time() - (int) $attempt['since'] >= 300) $attempt = ['count' => 0, 'since' => time()];
-    if ($attempt['count'] >= 5) { http_response_code(429); echo json_encode(['success' => false, 'error' => '암호 입력 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요.'], JSON_UNESCAPED_UNICODE); exit; }
-    $passphrase = (string) ($_POST['wallet_passphrase'] ?? '');
-    $access = Crypto::decrypt($config['upbitKey'] ?? '', $passphrase);
-    $secret = Crypto::decrypt($config['upbitSecret'] ?? '', $passphrase);
-    unset($passphrase, $_POST['wallet_passphrase']);
-    if (!$access || !$secret) {
-        $attempt['count']++; $_SESSION['wallet_attempt'] = $attempt;
-        http_response_code(401); echo json_encode(['success' => false, 'error' => '복호화 암호가 올바르지 않습니다.'], JSON_UNESCAPED_UNICODE); exit;
+    $configHash = hash('sha256', ($config['upbitKey'] ?? '') . '|' . ($config['upbitSecret'] ?? ''));
+    $keys = $_SESSION['wallet_keys'] ?? null;
+    if (!is_array($keys) || !hash_equals($configHash, (string) ($keys['configHash'] ?? ''))) {
+        unset($_SESSION['wallet_keys']);
+        $passphrase = (string) ($_POST['wallet_passphrase'] ?? '');
+        unset($_POST['wallet_passphrase']);
+        if ($passphrase === '') { http_response_code(428); echo json_encode(['success' => false, 'unlockRequired' => true, 'error' => '복호화 암호를 한 번 입력해 주세요.'], JSON_UNESCAPED_UNICODE); exit; }
+        $attempt = $_SESSION['wallet_attempt'] ?? ['count' => 0, 'since' => time()];
+        if (time() - (int) $attempt['since'] >= 300) $attempt = ['count' => 0, 'since' => time()];
+        if ($attempt['count'] >= 5) { http_response_code(429); echo json_encode(['success' => false, 'error' => '암호 입력 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요.'], JSON_UNESCAPED_UNICODE); exit; }
+        $access = Crypto::decrypt($config['upbitKey'] ?? '', $passphrase);
+        $secret = Crypto::decrypt($config['upbitSecret'] ?? '', $passphrase);
+        unset($passphrase);
+        if (!$access || !$secret) {
+            $attempt['count']++; $_SESSION['wallet_attempt'] = $attempt;
+            http_response_code(401); echo json_encode(['success' => false, 'unlockRequired' => true, 'error' => '복호화 암호가 올바르지 않습니다.'], JSON_UNESCAPED_UNICODE); exit;
+        }
+        $keys = ['access' => $access, 'secret' => $secret, 'configHash' => $configHash];
+        $_SESSION['wallet_keys'] = $keys;
+        unset($_SESSION['wallet_attempt'], $access, $secret);
     }
-    unset($_SESSION['wallet_attempt']);
+    $access = $keys['access']; $secret = $keys['secret']; unset($keys);
     require_once __DIR__ . '/utils/upbit.php';
     try {
         $upbit = new UpbitClient($access, $secret);
@@ -257,6 +275,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['wallet_balance'])) {
     }
     exit;
 }
+$walletKeys = $_SESSION['wallet_keys'] ?? null;
+$walletUnlocked = is_array($walletKeys) && hash_equals(hash('sha256', ($config['upbitKey'] ?? '') . '|' . ($config['upbitSecret'] ?? '')), (string) ($walletKeys['configHash'] ?? ''));
+unset($walletKeys);
 $showWallet = isset($_GET['wallet']) && $isLoggedIn;
 if (isset($_GET['wallet']) && !$isLoggedIn) $showSettings = true;
 
@@ -662,6 +683,7 @@ function renderLogoSvg($suffix = 'main')
         .eval-pnl { font-weight: 600; font-size: 0.78rem; line-height: 1.2; margin-top: 0.1rem; }
 
         .wallet-panel { margin:1rem 0; }
+        .wallet-auth[hidden] { display:none; }
         .wallet-heading { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.2rem; }
         .wallet-heading h2 { margin:.3rem 0; font-size:1.5rem; } .wallet-heading p,.wallet-auth p,.wallet-list-head p { margin:.35rem 0 0; color:var(--muted); font-size:.84rem; }
         .wallet-eyebrow { color:#10b981; font-size:.72rem; font-weight:800; letter-spacing:.08em; } .wallet-badge { border:1px solid var(--border); padding:.45rem .7rem; border-radius:999px; font-size:.75rem; color:var(--muted); white-space:nowrap; }
@@ -847,11 +869,11 @@ function renderLogoSvg($suffix = 'main')
         <?php if ($showWallet): ?>
             <section class="wallet-panel" aria-labelledby="wallet-title">
                 <div class="wallet-heading"><div><span class="wallet-eyebrow">UPBIT WALLET</span><h2 id="wallet-title">내 지갑</h2><p>브릿지에 연결된 업비트 실전 자산을 확인합니다.</p></div><span class="wallet-badge">🔒 로그인 전용</span></div>
-                <div class="wallet-auth">
-                    <div><strong>지갑 잔고 조회</strong><p>설치할 때 사용한 복호화 암호를 입력해 주세요.</p></div>
+                <div class="wallet-auth" id="wallet-unlock" <?php echo $walletUnlocked ? 'hidden' : ''; ?>>
+                    <div><strong>지갑 잔고 조회</strong><p>로그인 중 한 번만 복호화 암호를 입력해 주세요.</p></div>
                     <form id="wallet-form" autocomplete="off"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>"><input type="hidden" name="wallet_balance" value="1"><label class="wallet-sr-only" for="wallet-passphrase">복호화 암호</label><input id="wallet-passphrase" name="wallet_passphrase" type="password" autocomplete="off" placeholder="복호화 암호" required><button type="submit" class="btn-primary">잔고 조회</button></form>
                 </div>
-                <p id="wallet-status" role="status" aria-live="polite" class="wallet-status">암호를 입력하면 보유 자산을 확인할 수 있습니다.</p>
+                <p id="wallet-status" role="status" aria-live="polite" class="wallet-status"><?php echo $walletUnlocked ? '지갑을 불러오는 중입니다.' : '복호화 암호를 입력하면 보유 자산을 확인할 수 있습니다.'; ?></p>
                 <div id="wallet-content" hidden>
                     <div class="wallet-overview"><div class="wallet-summary"><span>보유 원화</span><strong id="wallet-krw">—</strong><small>주문 중인 금액 포함</small></div><div class="wallet-summary"><span>추정 총자산</span><strong id="wallet-total">—</strong><small id="wallet-total-note">원화 및 원화 환산 가능 자산 기준</small></div><div class="wallet-summary"><span>조회 시각</span><strong id="wallet-time">—</strong><small>업비트 응답 기준</small></div></div>
                     <div class="wallet-list-head"><div><h3>보유 자산</h3><p>사용 가능 수량과 주문 중인 수량을 함께 표시합니다.</p></div></div>
@@ -1783,29 +1805,16 @@ document.querySelectorAll('.bridge-logout-form').forEach(function (form) { form.
 (function () {
     var form = document.getElementById('wallet-form');
     if (!form) return;
-    var controller = null;
+    var controller = null, socket = null, reconnectTimer = null, refreshTimer = null, stopped = false, walletAccounts = [];
+    var unlocked = <?php echo $walletUnlocked ? 'true' : 'false'; ?>;
     var format = function (value, digits) { return Number(value || 0).toLocaleString('ko-KR', {maximumFractionDigits: digits}); };
-    var clearWallet = function () { if (controller) controller.abort(); document.getElementById('wallet-content').hidden = true; document.getElementById('wallet-assets').replaceChildren(); };
-    window.addEventListener('storage', function (event) { if (event.key === 'bridge-session-logout') { clearWallet(); location.reload(); } });
-    window.addEventListener('pagehide', function () { if (controller) controller.abort(); document.getElementById('wallet-content').hidden = true; document.getElementById('wallet-assets').replaceChildren(); });
-    window.addEventListener('pageshow', function (event) { if (event.persisted) location.reload(); });
-    form.addEventListener('submit', async function (event) {
-        event.preventDefault();
-        var status = document.getElementById('wallet-status'), content = document.getElementById('wallet-content'), button = form.querySelector('button');
-        var data = new FormData(form); form.elements.wallet_passphrase.value = '';
-        button.disabled = true; content.hidden = true; document.getElementById('wallet-assets').replaceChildren(); status.textContent = '잔고를 조회하고 있습니다…';
-        controller = new AbortController();
-        try {
-            var response = await fetch(location.pathname + '?wallet=1', {method:'POST', body:data, credentials:'same-origin', cache:'no-store', signal:controller.signal});
-            var payload = await response.json();
-            if (!response.ok || !payload.success) throw new Error(payload.error || '지갑 조회에 실패했습니다.');
-            var accounts = payload.accounts, krw = accounts.find(function (x) { return x.currency === 'KRW'; });
+    function renderWallet() {
+        var accounts = walletAccounts, krw = accounts.find(function (x) { return x.currency === 'KRW'; });
             document.getElementById('wallet-krw').textContent = format(krw ? krw.balance + krw.locked : 0, 0) + '원';
             var total = accounts.reduce(function (sum, x) { return sum + (x.krwPrice === null ? 0 : (x.balance + x.locked) * x.krwPrice); }, 0);
             var missing = accounts.filter(function (x) { return x.krwPrice === null; }).length;
             document.getElementById('wallet-total').textContent = format(total, 0) + '원';
             document.getElementById('wallet-total-note').textContent = missing ? '시세 미확인 ' + missing + '개 자산 제외' : '원화 및 보유 코인 평가금액';
-            document.getElementById('wallet-time').textContent = new Date(payload.asOf * 1000).toLocaleString('ko-KR');
             var list = document.getElementById('wallet-assets');
             if (!accounts.length) { var empty = document.createElement('p'); empty.textContent = '보유 자산이 없습니다.'; list.appendChild(empty); }
             accounts.forEach(function (item) {
@@ -1815,10 +1824,59 @@ document.querySelectorAll('.bridge-logout-form').forEach(function (form) { form.
                 });
                 list.appendChild(card);
             });
-            status.textContent = '조회가 완료되었습니다. 평가금액은 조회 시점의 원화 시세 기준입니다.'; content.hidden = false;
-        } catch (error) { if (error.name !== 'AbortError') status.textContent = error.message || '지갑 조회에 실패했습니다.'; }
-        finally { button.disabled = false; controller = null; }
-    });
+    }
+    function connectPrices() {
+        if (socket || stopped || !('WebSocket' in window)) return;
+        var codes = walletAccounts.filter(function (x) { return x.currency !== 'KRW' && x.krwPrice !== null; }).map(function (x) { return 'KRW-' + x.currency; });
+        if (!codes.length) return;
+        socket = new WebSocket('wss://api.upbit.com/websocket/v1');
+        socket.onopen = function () { socket.send(JSON.stringify([{ticket:'bridge-wallet'}, {type:'ticker', codes:codes}])); document.getElementById('wallet-status').textContent = '시세는 실시간으로, 잔고는 30초마다 갱신됩니다.'; };
+        socket.onmessage = async function (event) {
+            try {
+                var text = typeof event.data === 'string' ? event.data : await event.data.text();
+                var tick = JSON.parse(text);
+                var item = walletAccounts.find(function (x) { return 'KRW-' + x.currency === tick.code; });
+                if (item && Number.isFinite(tick.trade_price) && tick.trade_price > 0) { item.krwPrice = tick.trade_price; renderWallet(); }
+            } catch (_) {}
+        };
+        socket.onclose = function () { socket = null; if (!stopped) { document.getElementById('wallet-status').textContent = '실시간 시세 연결이 끊겨 다시 연결하고 있습니다.'; reconnectTimer = setTimeout(connectPrices, 5000); } };
+        socket.onerror = function () { if (socket) socket.close(); };
+    }
+    var clearWallet = function () { stopped = true; clearTimeout(reconnectTimer); clearTimeout(refreshTimer); if (socket) socket.close(); walletAccounts = []; if (controller) controller.abort(); document.getElementById('wallet-content').hidden = true; document.getElementById('wallet-assets').replaceChildren(); };
+    window.addEventListener('storage', function (event) { if (event.key === 'bridge-session-logout') { clearWallet(); location.reload(); } });
+    window.addEventListener('pagehide', clearWallet);
+    window.addEventListener('pageshow', function (event) { if (event.persisted) location.reload(); });
+    async function refreshWallet(event) {
+        if (event) event.preventDefault();
+        if (controller || stopped) return;
+        clearTimeout(refreshTimer);
+        var status = document.getElementById('wallet-status'), content = document.getElementById('wallet-content'), button = form.querySelector('button');
+        var data = new FormData(form); form.elements.wallet_passphrase.value = '';
+        button.disabled = true;
+        if (!unlocked) { content.hidden = true; document.getElementById('wallet-assets').replaceChildren(); }
+        status.textContent = '잔고를 조회하고 있습니다…';
+        controller = new AbortController();
+        try {
+            var response = await fetch(location.pathname + '?wallet=1', {method:'POST', body:data, credentials:'same-origin', cache:'no-store', signal:controller.signal});
+            var payload = await response.json();
+            if (payload.unlockRequired) { unlocked = false; document.getElementById('wallet-unlock').hidden = false; content.hidden = true; }
+            if (response.status === 403) { unlocked = false; clearWallet(); }
+            if (!response.ok || !payload.success) throw new Error(payload.error || '지갑 조회에 실패했습니다.');
+            unlocked = true; document.getElementById('wallet-unlock').hidden = true;
+            var oldCodes = walletAccounts.filter(function (x) { return x.currency !== 'KRW' && x.krwPrice !== null; }).map(function (x) { return x.currency; }).sort().join(',');
+            var newCodes = payload.accounts.filter(function (x) { return x.currency !== 'KRW' && x.krwPrice !== null; }).map(function (x) { return x.currency; }).sort().join(',');
+            if (oldCodes !== newCodes && socket) { socket.onclose = null; socket.close(); socket = null; }
+            clearTimeout(reconnectTimer);
+            walletAccounts = payload.accounts;
+            document.getElementById('wallet-time').textContent = new Date(payload.asOf * 1000).toLocaleString('ko-KR');
+            renderWallet();
+            connectPrices();
+            status.textContent = !newCodes ? '잔고는 30초마다 갱신됩니다.' : (socket && socket.readyState === WebSocket.OPEN ? '시세는 실시간으로, 잔고는 30초마다 갱신됩니다.' : '잔고가 갱신되었습니다. 시세 연결을 확인하고 있습니다.'); content.hidden = false;
+        } catch (error) { if (error.name !== 'AbortError') status.textContent = (error.message || '지갑 조회에 실패했습니다.') + (unlocked ? ' · 잠시 후 다시 시도합니다.' : ''); }
+        finally { button.disabled = false; controller = null; if (unlocked && !stopped) refreshTimer = setTimeout(refreshWallet, 30000); }
+    }
+    form.addEventListener('submit', refreshWallet);
+    if (unlocked) refreshWallet();
 })();
 </script>
 <script>
