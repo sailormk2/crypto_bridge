@@ -8,3 +8,7 @@ data/ticker_cache.json
 *.log
 .DS_Store
 ipick_bridge.zip
+
+data/auto_update_state.json
+data/update.lock
+data/dashboard_login_*.json

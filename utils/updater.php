@@ -34,6 +34,41 @@ class BridgeUpdater
             return ['success' => true, 'current' => $current, 'latest' => $latest, 'hasUpdate' => version_compare($latest, $current, '>')];
         } catch (Throwable $e) { return ['success' => false, 'error' => $e->getMessage()]; }
     }
+    /** 방문으로 시작되는 검사. 중복 실행과 실패 시 반복 요청을 제한한다. */
+    public static function checkAutomatically() {
+        $path = __DIR__ . '/../data/auto_update_state.json';
+        $fp = @fopen($path, 'c+');
+        if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
+            if ($fp) fclose($fp);
+            return;
+        }
+        try {
+            $state = json_decode(stream_get_contents($fp), true) ?: [];
+            if (time() < (int) ($state['nextCheck'] ?? 0)) return;
+            // 실행 중 프로세스가 중단되어도 짧은 간격으로 재시도하지 않는다.
+            $state = ['lastAttempt' => time(), 'nextCheck' => time() + 3600, 'result' => 'checking'];
+            ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state)); fflush($fp);
+            $check = self::checkLatestVersion();
+            if (empty($check['success'])) {
+                $state['result'] = 'error';
+                $state['error'] = $check['error'] ?? '버전 확인 실패';
+            } elseif (!empty($check['hasUpdate'])) {
+                $update = self::performUpdate();
+                $state['result'] = !empty($update['success']) ? 'updated' : 'error';
+                if (!empty($update['success'])) $state['version'] = $update['newVersion'];
+                else $state['error'] = $update['error'] ?? '업데이트 실패';
+            } else {
+                $state['result'] = 'current';
+                $state['version'] = $check['current'];
+            }
+            if ($state['result'] !== 'error') $state['nextCheck'] = time() + 21600;
+            ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state, JSON_UNESCAPED_UNICODE)); fflush($fp);
+        } catch (Throwable $e) {
+            error_log('[Bridge Auto Update] ' . $e->getMessage());
+        } finally {
+            flock($fp, LOCK_UN); fclose($fp);
+        }
+    }
     public static function performUpdate() {
         $lock = @fopen(__DIR__ . '/../data/update.lock', 'c+');
         if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return ['success' => false, 'error' => '업데이트가 진행 중이거나 잠금 파일을 열 수 없습니다.'];
@@ -45,7 +80,10 @@ class BridgeUpdater
             $hashes = [];
             foreach ($tree['tree'] as $item) if (($item['type'] ?? '') === 'blob') $hashes[$item['path']] = $item['sha'];
             $root = realpath(__DIR__ . '/..');
-            foreach (self::$managedFiles as $rel) {
+            $files = self::$managedFiles;
+            // 관리자가 설치 완료 후 제거한 설치 페이지는 되살리지 않는다.
+            if (!file_exists($root . '/index.php')) $files = array_values(array_diff($files, ['index.php']));
+            foreach ($files as $rel) {
                 $content = self::fileAt($sha, $rel);
                 if (!isset($hashes[$rel]) || !hash_equals($hashes[$rel], sha1('blob ' . strlen($content) . "\0" . $content))) throw new RuntimeException('파일 무결성 검증 실패: ' . $rel);
                 if (substr($rel, -4) === '.php' && strpos($content, '<?php') === false) throw new RuntimeException('잘못된 PHP 파일: ' . $rel);
@@ -61,7 +99,7 @@ class BridgeUpdater
                     $backups[$rel] = $backup;
                 }
             }
-            foreach (self::$managedFiles as $rel) {
+            foreach ($files as $rel) {
                 if (!rename($staged[$rel], $root . '/' . $rel)) throw new RuntimeException('파일 교체 실패: ' . $rel);
                 unset($staged[$rel]); $applied[] = $rel;
                 if (function_exists('opcache_invalidate') && substr($rel, -4) === '.php') @opcache_invalidate($root . '/' . $rel, true);

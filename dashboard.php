@@ -39,6 +39,16 @@ if (file_exists($configPhpPath)) {
     $config = json_decode((string) file_get_contents($configJsonPath), true) ?: [];
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['auto_update'])) {
+    header('Cache-Control: no-store');
+    if (!empty($config) && hash_equals($_SESSION['csrf_token'], (string) ($_POST['csrf_token'] ?? ''))) {
+        session_write_close();
+        BridgeUpdater::checkAutomatically();
+    }
+    http_response_code(204);
+    exit;
+}
+
 if (isset($_GET['tickers'])) {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['tickers' => JournalStore::getPublicTickers()]);
@@ -812,6 +822,14 @@ function renderLogoSvg($suffix = 'main')
                     </form>
 
                     <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                        <?php
+                        $autoUpdateState = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
+                        if (is_array($autoUpdateState) && !empty($autoUpdateState['lastAttempt'])):
+                            $autoLabels = ['updated' => '업데이트 완료', 'current' => '최신 버전', 'error' => '확인 실패', 'checking' => '확인 중'];
+                        ?>
+                        <p style="font-size:0.82rem; color:var(--muted);">자동 확인: <?php echo htmlspecialchars($autoLabels[$autoUpdateState['result'] ?? ''] ?? '확인 중', ENT_QUOTES, 'UTF-8'); ?> (<?php echo htmlspecialchars(date('Y-m-d H:i', (int) $autoUpdateState['lastAttempt']), ENT_QUOTES, 'UTF-8'); ?>)
+                        <?php if (!empty($autoUpdateState['error'])): ?> — <?php echo htmlspecialchars($autoUpdateState['error'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></p>
+                        <?php endif; ?>
                         <h4 style="margin:0 0 0.4rem;">브릿지 자동 업그레이드 (현재 v<?php echo htmlspecialchars(BridgeUpdater::getCurrentVersion(), ENT_QUOTES, 'UTF-8'); ?>)</h4>
                         <p style="font-size:0.8rem; color:var(--muted); margin:0 0 0.85rem;">
                             GitHub(<code>sailormk2/crypto_bridge</code>)에서 최신 브릿지 코드만 안전하게 내려받아 갱신합니다. (<code>data/</code> 설정·매매일지는 유지됩니다.)
@@ -1647,6 +1665,13 @@ function renderLogoSvg($suffix = 'main')
         });
     });
 })();
+</script>
+<script>
+window.addEventListener('load', function () {
+    var params = new URLSearchParams();
+    params.set('csrf_token', <?php echo json_encode($_SESSION['csrf_token']); ?>);
+    fetch('?auto_update=1', {method: 'POST', body: params, credentials: 'same-origin', cache: 'no-store'}).catch(function () {});
+});
 </script>
 </body>
 </html>
