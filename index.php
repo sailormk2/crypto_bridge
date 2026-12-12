@@ -139,6 +139,7 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
             --success: #10b981;
             --error: #ef4444;
         }
+        *, *::before, *::after { box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background-color: var(--bg-primary);
@@ -159,6 +160,8 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
             max-width: 480px;
             border: 1px solid var(--border);
         }
+        .container { min-width: 0; overflow-wrap: anywhere; }
+        @media (max-width: 480px) { .container { padding: 1rem; } h1 { flex-wrap: wrap; } }
         h1 { font-size: 1.45rem; margin: 0 0 0.35rem 0; display: flex; align-items: center; gap: 0.5rem; }
         p { color: var(--text-secondary); font-size: 0.88rem; margin: 0 0 1.25rem 0; }
         .form-group { margin-bottom: 0.9rem; }

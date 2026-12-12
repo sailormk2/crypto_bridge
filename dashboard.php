@@ -694,7 +694,18 @@ function renderLogoSvg($suffix = 'main')
         .wallet-list-head { margin:1.5rem 0 .8rem; } .wallet-list-head h3 { margin:0; } .wallet-assets { display:grid; gap:.6rem; } .wallet-asset { display:grid; grid-template-columns:1.2fr repeat(5,1fr); align-items:center; gap:.7rem; padding:1rem; border:1px solid var(--border); border-radius:12px; background:var(--card); }
         .wallet-asset strong,.wallet-asset span { display:block; overflow-wrap:anywhere; } .wallet-asset span { color:var(--muted); font-size:.74rem; margin-bottom:.25rem; } .wallet-asset strong { font-size:.88rem; } .wallet-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); }
         @media(max-width:700px) { .wallet-heading { align-items:flex-start; } .wallet-auth { flex-direction:column; align-items:stretch; } #wallet-form input[type=password] { flex:1; width:1px; } .wallet-overview { grid-template-columns:1fr 1fr; } .wallet-summary:last-child { grid-column:1 / -1; } .wallet-asset { grid-template-columns:1fr 1fr; } }
+        .settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; align-items:start; margin:1rem 0; }
+        .settings-grid .settings-card { width:100%; min-width:0; max-width:none; margin:0; overflow-wrap:anywhere; }
+        .settings-card .check-row > div { min-width:0; }
+        #bridge-update-form button { min-height:42px; min-width:0; }
+        .wallet-asset > div, .wallet-summary, .ticker-card > div, .hero-left > div { min-width:0; }
+        .stat-card, .ticker-card, .journal-toolbar, .chart-card, .wallet-asset { min-width:0; overflow-wrap:anywhere; }
+        .table-wrap { max-width:100%; overscroll-behavior-x:contain; }
+        #bridge-update-notice { width:min(340px, calc(100vw - 2rem)); overflow-wrap:anywhere; }
+        @media (max-width: 980px) { .settings-grid { grid-template-columns:minmax(0,1fr); } }
+        @media (max-width: 480px) { .wallet-overview, .wallet-asset { grid-template-columns:repeat(2,minmax(0,1fr)); } #bridge-update-form button { flex:1 1 100% !important; } }
         .panel-box { max-width: 560px; margin: 1rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+        @media (max-width: 480px) { .panel-box { padding:1rem; } }
         .form-row { margin-bottom: 0.9rem; }
         .form-row label.txt { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.3rem; font-weight: 600; }
         .form-row input[type="text"], .form-row input[type="password"] {
@@ -903,7 +914,8 @@ function renderLogoSvg($suffix = 'main')
                     </form>
                 </div>
             <?php else: ?>
-                <div class="panel-box">
+                <div class="settings-grid">
+                <div class="panel-box settings-card">
                     <h3 style="margin-top:0;">개인 프라이버시 및 홈페이지 설정</h3>
                     <p style="font-size:0.84rem; color:var(--muted);">외부 방문자에게 금액을 가리거나 수익률만 표시하도록 설정할 수 있습니다.</p>
                     <?php if ($saveMessage): ?>
@@ -959,7 +971,9 @@ function renderLogoSvg($suffix = 'main')
                         <button type="submit" name="save_privacy" class="btn-primary" style="margin-top:0.5rem;">프라이버시 설정 저장</button>
                     </form>
 
-                    <div style="margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid var(--border);">
+                </div>
+                <div class="panel-box settings-card">
+                    <div>
                         <?php
                         $autoUpdateState = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
                         if (is_array($autoUpdateState) && !empty($autoUpdateState['lastAttempt'])):
@@ -1024,6 +1038,7 @@ function renderLogoSvg($suffix = 'main')
                             <button type="submit" name="update_upbit_keys" value="1" class="btn-primary">Upbit API 키 교체 저장</button>
                         </form>
                     </div>
+                </div>
                 </div>
             <?php endif; ?>
         <?php elseif (!$canViewJournal): ?>
