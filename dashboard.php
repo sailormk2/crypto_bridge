@@ -9,6 +9,8 @@ if (!$bridgeHttps) {
     exit('HTTPS required');
 }
 header('Strict-Transport-Security: max-age=31536000');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
 
 /**
  * iPick Bridge - Trading Journal & Live Market Dashboard (v2.2.0)
@@ -203,6 +205,60 @@ if ($isLoggedIn && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update
     }
     $showSettings = true;
 }
+
+// 지갑 정보는 관리자 세션과 CSRF 검증을 통과한 요청에만 반환한다.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['wallet_balance'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!$isLoggedIn) { http_response_code(403); echo json_encode(['success' => false, 'error' => '로그인이 필요합니다.'], JSON_UNESCAPED_UNICODE); exit; }
+    $attempt = $_SESSION['wallet_attempt'] ?? ['count' => 0, 'since' => time()];
+    if (time() - (int) $attempt['since'] >= 300) $attempt = ['count' => 0, 'since' => time()];
+    if ($attempt['count'] >= 5) { http_response_code(429); echo json_encode(['success' => false, 'error' => '암호 입력 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요.'], JSON_UNESCAPED_UNICODE); exit; }
+    $passphrase = (string) ($_POST['wallet_passphrase'] ?? '');
+    $access = Crypto::decrypt($config['upbitKey'] ?? '', $passphrase);
+    $secret = Crypto::decrypt($config['upbitSecret'] ?? '', $passphrase);
+    unset($passphrase, $_POST['wallet_passphrase']);
+    if (!$access || !$secret) {
+        $attempt['count']++; $_SESSION['wallet_attempt'] = $attempt;
+        http_response_code(401); echo json_encode(['success' => false, 'error' => '복호화 암호가 올바르지 않습니다.'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    unset($_SESSION['wallet_attempt']);
+    require_once __DIR__ . '/utils/upbit.php';
+    try {
+        $upbit = new UpbitClient($access, $secret);
+        unset($access, $secret);
+        $result = $upbit->getBalances();
+        if (($result['status'] ?? 0) !== 200 || !is_array($result['data'] ?? null) || isset($result['data']['error'])) {
+            http_response_code(502); echo json_encode(['success' => false, 'error' => '업비트 잔고를 조회하지 못했습니다. API 권한과 연결 상태를 확인해 주세요.'], JSON_UNESCAPED_UNICODE); exit;
+        }
+        $accounts = [];
+        foreach ($result['data'] as $row) {
+            $currency = (string) ($row['currency'] ?? '');
+            if (!preg_match('/^[A-Z0-9]{1,15}$/', $currency)) continue;
+            $balance = (float) ($row['balance'] ?? 0); $locked = (float) ($row['locked'] ?? 0);
+            if ($balance + $locked <= 0) continue;
+            $accounts[] = ['currency' => $currency, 'balance' => $balance, 'locked' => $locked, 'avgBuyPrice' => (float) ($row['avg_buy_price'] ?? 0), 'unitCurrency' => (string) ($row['unit_currency'] ?? 'KRW')];
+        }
+        $marketNames = JournalStore::getMarketNames();
+        $markets = [];
+        foreach ($accounts as $account) if ($account['currency'] !== 'KRW' && isset($marketNames['KRW-' . $account['currency']])) $markets[] = 'KRW-' . $account['currency'];
+        $prices = [];
+        if ($markets) {
+            $tickerResult = $upbit->getTicker(implode(',', $markets));
+            if (($tickerResult['status'] ?? 0) === 200 && is_array($tickerResult['data'] ?? null)) {
+                foreach ($tickerResult['data'] as $ticker) if (isset($ticker['market'], $ticker['trade_price'])) $prices[(string) $ticker['market']] = (float) $ticker['trade_price'];
+            }
+        }
+        foreach ($accounts as &$account) $account['krwPrice'] = $account['currency'] === 'KRW' ? 1 : ($prices['KRW-' . $account['currency']] ?? null);
+        unset($account);
+        echo json_encode(['success' => true, 'accounts' => $accounts, 'asOf' => time()], JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        error_log('[Bridge Wallet] 잔고 조회 실패');
+        http_response_code(502); echo json_encode(['success' => false, 'error' => '지갑 조회에 실패했습니다. 잠시 후 다시 시도해 주세요.'], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+$showWallet = isset($_GET['wallet']) && $isLoggedIn;
+if (isset($_GET['wallet']) && !$isLoggedIn) $showSettings = true;
 
 $previewPublic = $isLoggedIn && isset($_GET['preview']) && $_GET['preview'] === 'public';
 $applyPrivacy = !$isLoggedIn || $previewPublic;
@@ -605,6 +661,17 @@ function renderLogoSvg($suffix = 'main')
         .eval-main { font-weight: 400; font-size: 0.86rem; color: var(--text); line-height: 1.25; }
         .eval-pnl { font-weight: 600; font-size: 0.78rem; line-height: 1.2; margin-top: 0.1rem; }
 
+        .wallet-panel { margin:1rem 0; }
+        .wallet-heading { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.2rem; }
+        .wallet-heading h2 { margin:.3rem 0; font-size:1.5rem; } .wallet-heading p,.wallet-auth p,.wallet-list-head p { margin:.35rem 0 0; color:var(--muted); font-size:.84rem; }
+        .wallet-eyebrow { color:#10b981; font-size:.72rem; font-weight:800; letter-spacing:.08em; } .wallet-badge { border:1px solid var(--border); padding:.45rem .7rem; border-radius:999px; font-size:.75rem; color:var(--muted); white-space:nowrap; }
+        .wallet-auth { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1.2rem; border:1px solid var(--border); border-radius:14px; background:var(--card); }
+        #wallet-form { display:flex; gap:.5rem; align-items:stretch; } #wallet-form input[type=password] { min-width:0; padding:.65rem .75rem; color:var(--text); background:var(--card-head); border:1px solid var(--border); border-radius:8px; }
+        .wallet-status { color:var(--muted); font-size:.83rem; margin:1rem 0; } .wallet-overview { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
+        .wallet-summary { display:flex; flex-direction:column; gap:.45rem; padding:1.1rem; border:1px solid var(--border); border-radius:14px; background:var(--card); } .wallet-summary span,.wallet-summary small { color:var(--muted); font-size:.78rem; } .wallet-summary strong { font-size:1.25rem; overflow-wrap:anywhere; }
+        .wallet-list-head { margin:1.5rem 0 .8rem; } .wallet-list-head h3 { margin:0; } .wallet-assets { display:grid; gap:.6rem; } .wallet-asset { display:grid; grid-template-columns:1.2fr repeat(5,1fr); align-items:center; gap:.7rem; padding:1rem; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+        .wallet-asset strong,.wallet-asset span { display:block; overflow-wrap:anywhere; } .wallet-asset span { color:var(--muted); font-size:.74rem; margin-bottom:.25rem; } .wallet-asset strong { font-size:.88rem; } .wallet-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); }
+        @media(max-width:700px) { .wallet-heading { align-items:flex-start; } .wallet-auth { flex-direction:column; align-items:stretch; } #wallet-form input[type=password] { flex:1; width:1px; } .wallet-overview { grid-template-columns:1fr 1fr; } .wallet-summary:last-child { grid-column:1 / -1; } .wallet-asset { grid-template-columns:1fr 1fr; } }
         .panel-box { max-width: 560px; margin: 1rem auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
         .form-row { margin-bottom: 0.9rem; }
         .form-row label.txt { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.3rem; font-weight: 600; }
@@ -695,14 +762,15 @@ function renderLogoSvg($suffix = 'main')
 
             <nav class="nav-list">
                 <?php if (!$hideDemo && !$hideReal): ?>
-                    <a href="?mode=real" class="nav-item <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">💎 실전매매</a>
-                    <a href="?mode=demo" class="nav-item <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">🧪 모의거래</a>
+                    <a href="?mode=real" class="nav-item <?php echo (!$showSettings && !$showWallet && $modeFilter === 'real') ? 'active' : ''; ?>">💎 실전매매</a>
+                    <a href="?mode=demo" class="nav-item <?php echo (!$showSettings && !$showWallet && $modeFilter === 'demo') ? 'active' : ''; ?>">🧪 모의거래</a>
                 <?php elseif (!$hideDemo || !$hideReal): ?>
-                    <a href="?mode=<?php echo $effectiveMode; ?>" class="nav-item <?php echo !$showSettings ? 'active' : ''; ?>">📊 거래내역</a>
+                    <a href="?mode=<?php echo $effectiveMode; ?>" class="nav-item <?php echo (!$showSettings && !$showWallet) ? 'active' : ''; ?>">📊 거래내역</a>
                 <?php endif; ?>
                 <?php if ($isLoggedIn): ?>
+                    <a href="?wallet=1" class="nav-item <?php echo $showWallet ? 'active' : ''; ?>">👛 내 지갑</a>
                     <a href="?settings=1" class="nav-item <?php echo $showSettings ? 'active' : ''; ?>">⚙️ 개인 설정</a>
-                    <form method="POST" style="margin:0;">
+                    <form method="POST" class="bridge-logout-form" style="margin:0;">
                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                         <button type="submit" name="logout" value="1" class="nav-item">🚪 로그아웃</button>
                     </form>
@@ -776,7 +844,21 @@ function renderLogoSvg($suffix = 'main')
             <?php endforeach; ?>
         </div>
 
-        <?php if ($showSettings): ?>
+        <?php if ($showWallet): ?>
+            <section class="wallet-panel" aria-labelledby="wallet-title">
+                <div class="wallet-heading"><div><span class="wallet-eyebrow">UPBIT WALLET</span><h2 id="wallet-title">내 지갑</h2><p>브릿지에 연결된 업비트 실전 자산을 확인합니다.</p></div><span class="wallet-badge">🔒 로그인 전용</span></div>
+                <div class="wallet-auth">
+                    <div><strong>지갑 잔고 조회</strong><p>설치할 때 사용한 복호화 암호를 입력해 주세요.</p></div>
+                    <form id="wallet-form" autocomplete="off"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>"><input type="hidden" name="wallet_balance" value="1"><label class="wallet-sr-only" for="wallet-passphrase">복호화 암호</label><input id="wallet-passphrase" name="wallet_passphrase" type="password" autocomplete="off" placeholder="복호화 암호" required><button type="submit" class="btn-primary">잔고 조회</button></form>
+                </div>
+                <p id="wallet-status" role="status" aria-live="polite" class="wallet-status">암호를 입력하면 보유 자산을 확인할 수 있습니다.</p>
+                <div id="wallet-content" hidden>
+                    <div class="wallet-overview"><div class="wallet-summary"><span>보유 원화</span><strong id="wallet-krw">—</strong><small>주문 중인 금액 포함</small></div><div class="wallet-summary"><span>추정 총자산</span><strong id="wallet-total">—</strong><small id="wallet-total-note">원화 및 원화 환산 가능 자산 기준</small></div><div class="wallet-summary"><span>조회 시각</span><strong id="wallet-time">—</strong><small>업비트 응답 기준</small></div></div>
+                    <div class="wallet-list-head"><div><h3>보유 자산</h3><p>사용 가능 수량과 주문 중인 수량을 함께 표시합니다.</p></div></div>
+                    <div id="wallet-assets" class="wallet-assets"></div>
+                </div>
+            </section>
+        <?php elseif ($showSettings): ?>
             <?php if (!$isLoggedIn): ?>
                 <div class="panel-box">
                     <h3 style="margin-top:0;">대시보드 관리자 로그인</h3>
@@ -1156,17 +1238,18 @@ function renderLogoSvg($suffix = 'main')
 <!-- Mobile Fixed Bottom Navigation -->
 <nav class="mobile-bottom-nav" style="grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:1fr;">
     <?php if (!$hideDemo && !$hideReal): ?>
-        <a href="?mode=real" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'real') ? 'active' : ''; ?>">
+        <a href="?mode=real" class="m-nav-btn <?php echo (!$showSettings && !$showWallet && $modeFilter === 'real') ? 'active' : ''; ?>">
             <span class="m-nav-icon">💎</span><span>실전매매</span>
         </a>
-        <a href="?mode=demo" class="m-nav-btn <?php echo (!$showSettings && $modeFilter === 'demo') ? 'active' : ''; ?>">
+        <a href="?mode=demo" class="m-nav-btn <?php echo (!$showSettings && !$showWallet && $modeFilter === 'demo') ? 'active' : ''; ?>">
             <span class="m-nav-icon">🧪</span><span>모의거래</span>
         </a>
     <?php elseif (!$hideDemo || !$hideReal): ?>
-        <a href="?mode=<?php echo $effectiveMode; ?>" class="m-nav-btn <?php echo !$showSettings ? 'active' : ''; ?>">
+        <a href="?mode=<?php echo $effectiveMode; ?>" class="m-nav-btn <?php echo (!$showSettings && !$showWallet) ? 'active' : ''; ?>">
             <span class="m-nav-icon">📊</span><span>거래내역</span>
         </a>
     <?php endif; ?>
+    <?php if ($isLoggedIn): ?><a href="?wallet=1" class="m-nav-btn <?php echo $showWallet ? 'active' : ''; ?>"><span class="m-nav-icon">👛</span><span>내 지갑</span></a><?php endif; ?>
     <a href="?settings=1" class="m-nav-btn <?php echo $showSettings ? 'active' : ''; ?>">
         <span class="m-nav-icon">⚙️</span><span>설정</span>
     </a>
@@ -1690,6 +1773,51 @@ function renderLogoSvg($suffix = 'main')
                 rows.forEach(r => tbody.appendChild(r));
             });
         });
+    });
+})();
+</script>
+<script>
+document.querySelectorAll('.bridge-logout-form').forEach(function (form) { form.addEventListener('submit', function () { try { localStorage.setItem('bridge-session-logout', String(Date.now())); } catch (_) {} }); });
+</script>
+<script>
+(function () {
+    var form = document.getElementById('wallet-form');
+    if (!form) return;
+    var controller = null;
+    var format = function (value, digits) { return Number(value || 0).toLocaleString('ko-KR', {maximumFractionDigits: digits}); };
+    var clearWallet = function () { if (controller) controller.abort(); document.getElementById('wallet-content').hidden = true; document.getElementById('wallet-assets').replaceChildren(); };
+    window.addEventListener('storage', function (event) { if (event.key === 'bridge-session-logout') { clearWallet(); location.reload(); } });
+    window.addEventListener('pagehide', function () { if (controller) controller.abort(); document.getElementById('wallet-content').hidden = true; document.getElementById('wallet-assets').replaceChildren(); });
+    window.addEventListener('pageshow', function (event) { if (event.persisted) location.reload(); });
+    form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var status = document.getElementById('wallet-status'), content = document.getElementById('wallet-content'), button = form.querySelector('button');
+        var data = new FormData(form); form.elements.wallet_passphrase.value = '';
+        button.disabled = true; content.hidden = true; document.getElementById('wallet-assets').replaceChildren(); status.textContent = '잔고를 조회하고 있습니다…';
+        controller = new AbortController();
+        try {
+            var response = await fetch(location.pathname + '?wallet=1', {method:'POST', body:data, credentials:'same-origin', cache:'no-store', signal:controller.signal});
+            var payload = await response.json();
+            if (!response.ok || !payload.success) throw new Error(payload.error || '지갑 조회에 실패했습니다.');
+            var accounts = payload.accounts, krw = accounts.find(function (x) { return x.currency === 'KRW'; });
+            document.getElementById('wallet-krw').textContent = format(krw ? krw.balance + krw.locked : 0, 0) + '원';
+            var total = accounts.reduce(function (sum, x) { return sum + (x.krwPrice === null ? 0 : (x.balance + x.locked) * x.krwPrice); }, 0);
+            var missing = accounts.filter(function (x) { return x.krwPrice === null; }).length;
+            document.getElementById('wallet-total').textContent = format(total, 0) + '원';
+            document.getElementById('wallet-total-note').textContent = missing ? '시세 미확인 ' + missing + '개 자산 제외' : '원화 및 보유 코인 평가금액';
+            document.getElementById('wallet-time').textContent = new Date(payload.asOf * 1000).toLocaleString('ko-KR');
+            var list = document.getElementById('wallet-assets');
+            if (!accounts.length) { var empty = document.createElement('p'); empty.textContent = '보유 자산이 없습니다.'; list.appendChild(empty); }
+            accounts.forEach(function (item) {
+                var card = document.createElement('div'); card.className = 'wallet-asset';
+                [[item.currency === 'KRW' ? '원화' : '자산', item.currency], ['보유 수량', format(item.balance + item.locked, 8)], ['사용 가능', format(item.balance, 8)], ['주문 중', format(item.locked, 8)], ['평균 매수가 (' + item.unitCurrency + ')', item.currency === 'KRW' || item.avgBuyPrice <= 0 ? '—' : format(item.avgBuyPrice, 8)], ['평가금액', item.krwPrice === null ? '시세 없음' : format((item.balance + item.locked) * item.krwPrice, 0) + '원']].forEach(function (field) {
+                    var cell = document.createElement('div'), label = document.createElement('span'), value = document.createElement('strong'); label.textContent = field[0]; value.textContent = field[1]; cell.append(label, value); card.appendChild(cell);
+                });
+                list.appendChild(card);
+            });
+            status.textContent = '조회가 완료되었습니다. 평가금액은 조회 시점의 원화 시세 기준입니다.'; content.hidden = false;
+        } catch (error) { if (error.name !== 'AbortError') status.textContent = error.message || '지갑 조회에 실패했습니다.'; }
+        finally { button.disabled = false; controller = null; }
     });
 })();
 </script>
