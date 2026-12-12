@@ -42,8 +42,17 @@ if (file_exists($configPhpPath)) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['auto_update'])) {
     header('Cache-Control: no-store');
     if (!empty($config) && hash_equals($_SESSION['csrf_token'], (string) ($_POST['csrf_token'] ?? ''))) {
+        $mayViewNotice = !empty($_SESSION['ipick_dash_admin']);
         session_write_close();
         BridgeUpdater::checkAutomatically();
+        if ($mayViewNotice) {
+            $state = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
+            $notice = is_array($state) ? ($state['notice'] ?? null) : null;
+            if (!$notice && ($state['result'] ?? '') === 'updated' && !empty($state['version'])) $notice = ['type' => 'updated', 'version' => $state['version']];
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['notice' => $notice], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
     }
     http_response_code(204);
     exit;
@@ -656,6 +665,18 @@ function renderLogoSvg($suffix = 'main')
 </head>
 <body>
 <div id="customTooltip"></div>
+<?php if ($showSettings && $isLoggedIn):
+    $savedAutoState = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
+    $savedAutoNotice = is_array($savedAutoState) ? ($savedAutoState['notice'] ?? null) : null;
+    if (!$savedAutoNotice && ($savedAutoState['result'] ?? '') === 'updated' && !empty($savedAutoState['version'])) $savedAutoNotice = ['type' => 'updated', 'version' => $savedAutoState['version']];
+?>
+<div id="bridge-update-notice" role="status" aria-live="polite" hidden style="position:fixed; top:1rem; right:1rem; z-index:1000; max-width:min(340px, calc(100vw - 2rem)); padding:0.9rem 1rem; border:1px solid var(--border); border-radius:12px; background:var(--card-head); color:var(--text); box-shadow:0 8px 24px rgba(0,0,0,.2);">
+    <button type="button" id="bridge-update-notice-close" aria-label="알림 닫기" style="float:right; margin-left:1rem; background:none; border:0; color:inherit; font-size:1.1rem; cursor:pointer;">×</button>
+    <strong id="bridge-update-notice-message"></strong>
+    <div id="bridge-update-notice-version" style="font-size:0.8rem; color:var(--muted); margin-top:0.3rem;"></div>
+</div>
+<script>window.bridgeInitialUpdateNotice = <?php echo json_encode($savedAutoNotice, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;</script>
+<?php endif; ?>
 
 <div class="app-shell">
     <!-- Desktop Left Sidebar -->
@@ -1707,10 +1728,34 @@ function renderLogoSvg($suffix = 'main')
 })();
 </script>
 <script>
+(function () {
+    var box = document.getElementById('bridge-update-notice');
+    if (!box) return;
+    var currentKey = '';
+    window.showBridgeUpdateNotice = function (notice) {
+        if (!notice || !notice.version || (notice.type !== 'available' && notice.type !== 'updated')) return;
+        var key = notice.type + ':' + notice.version;
+        try { if (localStorage.getItem('bridge-dismissed-update-notice') === key) return; } catch (_) {}
+        currentKey = key;
+        document.getElementById('bridge-update-notice-message').textContent = notice.type === 'updated' ? '새로운 업데이트가 적용되었습니다.' : '새로운 업데이트가 있습니다.';
+        document.getElementById('bridge-update-notice-version').textContent = '버전 ' + notice.version + (notice.type === 'available' ? ' · 자동 적용을 다시 시도합니다.' : '');
+        box.hidden = false;
+    };
+    document.getElementById('bridge-update-notice-close').addEventListener('click', function () {
+        try { localStorage.setItem('bridge-dismissed-update-notice', currentKey); } catch (_) {}
+        box.hidden = true;
+    });
+    window.showBridgeUpdateNotice(window.bridgeInitialUpdateNotice);
+})();
+</script>
+<script>
 window.addEventListener('load', function () {
     var params = new URLSearchParams();
     params.set('csrf_token', <?php echo json_encode($_SESSION['csrf_token']); ?>);
-    fetch('?auto_update=1', {method: 'POST', body: params, credentials: 'same-origin', cache: 'no-store'}).catch(function () {});
+    fetch('?auto_update=1', {method: 'POST', body: params, credentials: 'same-origin', cache: 'no-store'})
+        .then(function (response) { return response.status === 200 ? response.json() : null; })
+        .then(function (data) { if (data && window.showBridgeUpdateNotice) window.showBridgeUpdateNotice(data.notice); })
+        .catch(function () {});
 });
 </script>
 </body>

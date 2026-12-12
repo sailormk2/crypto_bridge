@@ -46,16 +46,25 @@ class BridgeUpdater
             $state = json_decode(stream_get_contents($fp), true) ?: [];
             if (time() < (int) ($state['nextCheck'] ?? 0)) return;
             // 실행 중 프로세스가 중단되어도 짧은 간격으로 재시도하지 않는다.
-            $state = ['lastAttempt' => time(), 'nextCheck' => time() + 3600, 'result' => 'checking'];
+            $notice = $state['notice'] ?? null;
+            if (!$notice && ($state['result'] ?? '') === 'updated' && !empty($state['version'])) {
+                $notice = ['type' => 'updated', 'version' => $state['version']];
+            }
+            $state = ['lastAttempt' => time(), 'nextCheck' => time() + 3600, 'result' => 'checking', 'notice' => $notice];
             ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state)); fflush($fp);
             $check = self::checkLatestVersion();
             if (empty($check['success'])) {
                 $state['result'] = 'error';
                 $state['error'] = $check['error'] ?? '버전 확인 실패';
             } elseif (!empty($check['hasUpdate'])) {
+                $state['notice'] = ['type' => 'available', 'version' => $check['latest']];
+                ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state, JSON_UNESCAPED_UNICODE)); fflush($fp);
                 $update = self::performUpdate();
                 $state['result'] = !empty($update['success']) ? 'updated' : 'error';
-                if (!empty($update['success'])) $state['version'] = $update['newVersion'];
+                if (!empty($update['success'])) {
+                    $state['version'] = $update['newVersion'];
+                    $state['notice'] = ['type' => 'updated', 'version' => $update['newVersion']];
+                }
                 else $state['error'] = $update['error'] ?? '업데이트 실패';
             } else {
                 $state['result'] = 'current';
