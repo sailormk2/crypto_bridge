@@ -15,6 +15,7 @@ data/dashboard_login_*.json
 
 # 서버측 자동 실행(utils/auto_tick.php) 비밀값과 상태
 data/auto_secret.php
+data/feed_cache.json
 data/reserved.json
 data/auto_rules.json
 data/auto_state.json

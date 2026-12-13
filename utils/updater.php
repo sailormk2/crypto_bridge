@@ -4,7 +4,7 @@ class BridgeUpdater
 {
     private static $repo = 'sailormk2/crypto_bridge';
     private static $branch = 'main';
-    private static $managedFiles = ['README.md', 'AGENT_INSTALL.md', 'api.php', 'index.php', 'dashboard.php', 'utils/crypto.php', 'utils/upbit.php', 'utils/journal.php', 'utils/bridge_core.php', 'utils/auto_tick.php', 'utils/auto_tick_cron.md', 'utils/updater.php', 'VERSION'];
+    private static $managedFiles = ['README.md', 'AGENT_INSTALL.md', 'api.php', 'index.php', 'dashboard.php', 'utils/crypto.php', 'utils/upbit.php', 'utils/journal.php', 'utils/bridge_core.php', 'utils/auto_tick.php', 'utils/auto_tick_cron.md', 'utils/feed.php', 'utils/updater.php', 'VERSION'];
 
     public static function getCurrentVersion() {
         $file = __DIR__ . '/../VERSION';

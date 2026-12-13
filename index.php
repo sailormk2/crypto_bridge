@@ -29,6 +29,8 @@ $message = '';
 $error = '';
 $generatedApiKey = '';
 $generatedBridgePublicKey = '';
+$generatedFeedToken = '';
+$keptExistingSecret = false;
 
 // Get Server Public IP for Upbit whitelist convenience
 $serverIp = $_SERVER['SERVER_ADDR'] ?? 'Unknown';
@@ -104,11 +106,36 @@ if ($isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (file_put_contents($configPhpPath, $phpExport, LOCK_EX) !== false) {
                 @chmod($configPhpPath, 0600);
+                // 읽기 전용 계좌 피드(utils/feed.php)용 비밀값. 이미 있으면 덮어쓰지 않는다.
+                $secretEnv = getenv('IPICK_AUTO_SECRET');
+                $secretPath = (is_string($secretEnv) && $secretEnv !== '' && is_file($secretEnv))
+                    ? $secretEnv
+                    : __DIR__ . '/data/auto_secret.php';
+                if (!is_file($secretPath)) {
+                    $feedToken = bin2hex(random_bytes(32));
+                    $secretExport = "<?php\nif (!defined('IPICK_BRIDGE')) { http_response_code(403); exit('Forbidden'); }\nreturn " . var_export([
+                        'token' => $feedToken,
+                        'passphrase' => $passphrase,
+                        'min_interval' => 20,
+                        'max_orders_per_run' => 8,
+                        'max_cancels_per_run' => 10,
+                    ], true) . ";\n";
+                    if (@file_put_contents($secretPath, $secretExport, LOCK_EX) !== false) {
+                        @chmod($secretPath, 0600);
+                        $generatedFeedToken = $feedToken;
+                    }
+                } else {
+                    // 기존 파일의 비밀값은 건드리지 않는다. 패스프레이즈를 바꿨다면 파일도 맞춰야 한다.
+                    $keptExistingSecret = true;
+                }
                 if ($generatedBridgePublicKey !== '') {
                     $message = "ECDH 보안 페어링 설치가 완료되었습니다! 아래 Bridge Public Key(IPB1:...)를 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
                 } else {
                     $generatedApiKey = $bridgeApiKey;
                     $message = "설치가 완료되었습니다! 아래 Bridge API Key를 지금 복사하여 아이봇 설정에 입력하세요. (새로고침 후 다시 표시되지 않습니다)";
+                }
+                if ($keptExistingSecret) {
+                    $message .= " data/auto_secret.php 가 이미 있어 그대로 두었습니다. 복호화 암호를 바꿨다면 그 파일의 passphrase 도 새 값으로 맞춰 주세요.";
                 }
                 $isInstalled = true;
             } else {
@@ -242,6 +269,14 @@ $endpointUrl = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $baseP
             <div style="background: rgba(234, 179, 8, 0.1); border: 1px solid rgba(234, 179, 8, 0.35); padding: 1rem; border-radius: 8px; margin-bottom: 1.2rem;">
                 <strong style="color: #facc15; font-size: 0.85rem;">Bridge API Key (1회만 표시됨 - 클릭하여 복사):</strong>
                 <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('Bridge API Key가 복사되었습니다!');"><?php echo htmlspecialchars($generatedApiKey, ENT_QUOTES, 'UTF-8'); ?></div>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($generatedFeedToken): ?>
+            <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.35); padding: 1rem; border-radius: 8px; margin-bottom: 1.2rem;">
+                <strong style="color: #60a5fa; font-size: 0.85rem;">계좌 피드 주소 (1회만 표시됨 - 클릭하여 복사):</strong>
+                <div class="copy-box" onclick="navigator.clipboard.writeText(this.innerText); alert('피드 주소가 복사되었습니다!');"><?php echo htmlspecialchars($scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $basePath . '/utils/feed.php?token=' . $generatedFeedToken, ENT_QUOTES, 'UTF-8'); ?></div>
+                <div style="font-size: 0.75rem; margin-top: 0.4rem; color: var(--text-secondary);">이 주소는 잔고를 보여 주므로 남에게 알려 주지 마세요. 나중에 <code>data/auto_secret.php</code> 의 <code>token</code> 을 바꾸면 주소도 함께 바뀝니다.</div>
             </div>
         <?php endif; ?>
 
