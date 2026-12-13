@@ -228,7 +228,7 @@
       <span class="ver" id="ver" hidden><i></i><span id="verText"></span></span>
     </div>
     <div class="status"><i class="dot" id="dot"></i><span id="statusText">—</span>
-      <a class="refresh" href="" onclick="location.reload(); return false;">갱신</a></div>
+      <button type="button" class="refresh" id="refreshBtn" style="background:none;cursor:pointer;font:inherit">갱신</button></div>
   </div>
 
   <section class="quotes" id="quotes"></section>
@@ -256,8 +256,14 @@
   <section class="card" id="ordersCard">
     <h2 class="fold" data-fold="orders">미체결 주문 <em id="orderCount"></em><span class="chev">▾</span></h2>
     <ul id="orders"><li class="empty">—</li></ul>
-    <a class="cancelAll" id="cancelAll" hidden
-      href="prompt:크립토아이봇 피클에서 미체결 주문 전부 취소해 줘.">미체결 주문 전부 취소</a>
+    <button type="button" class="cancelAll" id="cancelAll" hidden style="width:100%;background:none;cursor:pointer;font:inherit">미체결 주문 전부 취소</button>
+    <div id="cancelConfirm" hidden style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;text-align:center">
+      <div style="font-size:13px;margin-bottom:8px">미체결 주문을 전부 취소할까요?</div>
+      <div style="display:flex;gap:8px;justify-content:center">
+        <button type="button" id="cancelNo" style="flex:1;padding:8px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--fg);font:inherit;cursor:pointer">아니오</button>
+        <button type="button" id="cancelYes" style="flex:1;padding:8px;border:none;border-radius:8px;background:var(--down,#e5484d);color:#fff;font:inherit;font-weight:600;cursor:pointer">전부 취소</button>
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -305,6 +311,16 @@
 <div class="menu" id="coinMenu" hidden>
   <div class="menuBox" role="dialog" aria-modal="true" aria-label="보유 자산 메뉴">
     <div class="menuHead"><b id="menuName">—</b><span id="menuSym"></span></div>
+    <button id="menuOrderCancel" type="button" hidden style="color:var(--down,#e5484d)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></svg>
+      주문 취소
+    </button>
+    <div id="menuOrderCancelConfirm" hidden style="padding:8px 10px;border-bottom:1px solid var(--line)">
+      <div style="display:flex;gap:6px">
+        <button id="menuOrderCancelNo" type="button" style="flex:1;justify-content:center;padding:6px;border:1px solid var(--line);border-radius:8px;font-size:12px">아니오</button>
+        <button id="menuOrderCancelYes" type="button" style="flex:1;justify-content:center;padding:6px;border:none;border-radius:8px;background:var(--down,#e5484d);color:#fff;font-size:12px;font-weight:600">취소 확인</button>
+      </div>
+    </div>
     <button id="menuChart" type="button">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11.5 5.6 7.4l2.7 2.2L13.5 4"/><path d="M10.4 4h3.1v3.1"/></svg>
       차트 보기
@@ -525,8 +541,9 @@
       var cls = hasGap && o.gap >= 0 ? 'up' : 'down';
       var sign = hasGap && o.gap >= 0 ? '+' : '';
       var left = o.reserved && o.reserved.cancel_at ? leftText(o.reserved.cancel_at) : '';
-      ol.appendChild(row(
-        '<div><div class="mkt">' + (o.name || (o.market || '').replace('KRW-', '')) +
+      var sym = (o.market || '').replace('KRW-', '');
+      var li = row(
+        '<div><div class="mkt">' + (o.name || sym) +
         ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span>' +
         (o.reserved ? ' <span class="tag res">예약</span>' : '') + '</div>' +
         '<div class="sub">' + won(o.price) + '원 · ' + num(o.volume) + '</div>' +
@@ -537,7 +554,12 @@
           '<div class="sub ' + cls + '">' + sign + money(o.gain) + '원 (' + sign + o.gap.toFixed(1) + '%)</div>'
           : '') +
         '</div>'
-      ));
+      );
+      li.className = 'pick';
+      bindPress(li, { currency: sym, name: o.name || sym, price: o.current || Number(o.price), pnl: o.gap, orderUuid: o.uuid }, function () {
+        pickMarket(o.market, sym);
+      });
+      ol.appendChild(li);
     });
 
     var closed = snap.closed || [];
@@ -572,10 +594,11 @@
       render(lastSnap);
     }, 220);
   }, { passive: true });
-  window.addEventListener('storage', function () { render(read('snap')); });
-  setInterval(function () { render(read('snap')); }, 4000);
+  function currentSnap() { return lastSnap || read('snap'); }
+  window.addEventListener('storage', function () { render(currentSnap()); });
+  setInterval(function () { render(currentSnap()); }, 4000);
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') render(read('snap'));
+    if (document.visibilityState === 'visible') render(currentSnap());
   });
 
   // --- 종목 고르기 ---
@@ -636,10 +659,15 @@
   var menuCoin = null;
   var menuSheet = document.getElementById('coinMenu');
 
+  var menuOrderCancelBtn = document.getElementById('menuOrderCancel');
+  var menuOrderCancelConfirm = document.getElementById('menuOrderCancelConfirm');
+
   function openMenu(c, name, sym, x, y) {
     menuCoin = c;
     document.getElementById('menuName').textContent = name || sym;
     document.getElementById('menuSym').textContent = 'KRW · ' + sym;
+    if (menuOrderCancelBtn) menuOrderCancelBtn.hidden = !(c && c.orderUuid);
+    if (menuOrderCancelConfirm) menuOrderCancelConfirm.hidden = true;
     menuSheet.hidden = false;
     var box = menuSheet.querySelector('.menuBox');
     var vw = window.innerWidth, vh = window.innerHeight;
@@ -653,7 +681,11 @@
     box.style.transformOrigin = (y - top > 0 && y - top < 40 ? 'top' : 'bottom') + ' left';
   }
 
-  function closeMenu() { menuSheet.hidden = true; menuCoin = null; }
+  function closeMenu() {
+    menuSheet.hidden = true;
+    menuCoin = null;
+    if (menuOrderCancelConfirm) menuOrderCancelConfirm.hidden = true;
+  }
 
   function bindPress(li, c, onTap) {
     var timer = null, moved = false, sx = 0, sy = 0;
@@ -684,6 +716,40 @@
     li.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
+  if (menuOrderCancelBtn && menuOrderCancelConfirm) {
+    menuOrderCancelBtn.addEventListener('click', function () {
+      menuOrderCancelBtn.hidden = true;
+      menuOrderCancelConfirm.hidden = false;
+    });
+    document.getElementById('menuOrderCancelNo').addEventListener('click', function () {
+      menuOrderCancelConfirm.hidden = true;
+      menuOrderCancelBtn.hidden = !(menuCoin && menuCoin.orderUuid);
+    });
+    var menuOrderCancelYes = document.getElementById('menuOrderCancelYes');
+    menuOrderCancelYes.addEventListener('click', function () {
+      var uuid = menuCoin && menuCoin.orderUuid;
+      if (!uuid) return;
+      menuOrderCancelYes.disabled = true;
+      menuOrderCancelYes.textContent = '취소 중…';
+      fetch('api/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid: uuid })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function () {
+          closeMenu();
+          fetchSnap(true);
+        })
+        .catch(function () {
+          closeMenu();
+        })
+        .finally(function () {
+          menuOrderCancelYes.disabled = false;
+          menuOrderCancelYes.textContent = '취소 확인';
+        });
+    });
+  }
   document.getElementById('menuChart').addEventListener('click', function () {
     var c = menuCoin;
     closeMenu();
@@ -1045,6 +1111,90 @@
       }));
     } catch (e) {}
   });
+
+  var refreshBtn = document.getElementById('refreshBtn');
+  var snapBusy = false;
+  function fetchSnap(force) {
+    if (snapBusy) return;
+    snapBusy = true;
+    if (refreshBtn && force) refreshBtn.textContent = '갱신 중';
+    fetch('api/snap' + (force ? '?force=1' : ''))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.success) {
+          if ((!d.charts || !Object.keys(d.charts).length) && lastSnap && lastSnap.charts) {
+            d.charts = lastSnap.charts;
+          }
+          if ((!d.closed || !d.closed.length) && lastSnap && lastSnap.closed) {
+            d.closed = lastSnap.closed;
+          }
+          if (!d.bridge_version && lastSnap && lastSnap.bridge_version) {
+            d.bridge_version = lastSnap.bridge_version;
+          }
+          lastSnap = d;
+          try { localStorage.setItem('snap', JSON.stringify(d)); } catch (e) {}
+          render(d);
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        snapBusy = false;
+        if (refreshBtn) refreshBtn.textContent = '갱신';
+      });
+  }
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function () {
+      fetchSnap(true);
+      quoteAt = 0;
+      renderQuotes();
+    });
+  }
+  fetchSnap(false);
+  setInterval(function () {
+    fetchSnap(false);
+    renderQuotes();
+  }, 60000);
+
+  var cancelAllBtn = document.getElementById('cancelAll');
+  var cancelConfirm = document.getElementById('cancelConfirm');
+  var cancelNo = document.getElementById('cancelNo');
+  var cancelYes = document.getElementById('cancelYes');
+  if (cancelAllBtn && cancelConfirm) {
+    cancelAllBtn.addEventListener('click', function () {
+      cancelAllBtn.hidden = true;
+      cancelConfirm.hidden = false;
+    });
+    if (cancelNo) {
+      cancelNo.addEventListener('click', function () {
+        cancelConfirm.hidden = true;
+        cancelAllBtn.hidden = !(lastSnap && lastSnap.orders && lastSnap.orders.length);
+      });
+    }
+    if (cancelYes) {
+      cancelYes.addEventListener('click', function () {
+        cancelYes.disabled = true;
+        cancelYes.textContent = '취소 중…';
+        fetch('api/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ all: true })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function () {
+            cancelConfirm.hidden = true;
+            fetchSnap(true);
+          })
+          .catch(function () {
+            cancelConfirm.hidden = true;
+            cancelAllBtn.hidden = false;
+          })
+          .finally(function () {
+            cancelYes.disabled = false;
+            cancelYes.textContent = '전부 취소';
+          });
+      });
+    }
+  }
 })();
 </script>
 </body>

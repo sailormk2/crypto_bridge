@@ -17,8 +17,8 @@
 
 | 파일 | 역할 |
 | --- | --- |
-| `index.html` | 미니앱 화면. 잔고·보유·미체결·최근 체결은 스냅샷(`snap`)으로 그리고, 시세 카드와 캔들 차트만 `app.py`의 `/api/tickers`·`/api/candles`를 부릅니다. |
-| `app.py` | 차트·시세 백엔드(Flask). 페이지가 차트를 열 때 그 종목의 캔들만 브릿지 `get_candles`에 물어보고, 브릿지가 없거나 비면 업비트 공개 캔들로 대체합니다. |
+| `index.html` | 미니앱 화면. 잔고·보유·미체결은 열 때와 60초마다 `app.py`의 `/api/snap`에서 새로 받아 그리고, 시세 카드·캔들은 `/api/tickers`·`/api/candles`를 부릅니다. 미체결 주문 행을 꾹 누르면 빠준 첫 메뉴가 `주문 취소`입니다(`/api/cancel`). |
+| `app.py` | 차트·시세·잔고 백엔드(Flask). 캔들은 브릿지 `get_candles`(없으면 업비트 공개 캔들)에서, 잔고·미체결은 브릿지의 읽기 전용 피드(`utils/feed.php?token=...`), 주문 취소는 `utils/order.php?token=...`로 받아 옵니다. 거래소 키도 피클 볼트 값도 필요 없는 구조입니다. |
 | `api.php` | 브릿지 API. HMAC-SHA256 서명 인증 후 업비트 API를 대신 호출합니다. |
 | `utils/` | `api.php`가 쓰는 공통 모듈(서명·업비트 클라이언트·저널). |
 | `index.php` | 브릿지 설치 화면. 여기서 업비트 키와 브릿지 키를 서버에 직접 넣습니다. |
@@ -46,11 +46,14 @@
    - 여기서 정한 **브릿지 API 키 / 패스프레이즈 / 텔레그램 ID** 세 값을 잘 보관하세요.
    - 키는 이 화면에서만 서버의 `data/config.php` 로 저장되고, 브라우저나 페이지 파일에는 남지 않습니다.
 4. 세 값을 피클 쪽 **볼트**에 넣습니다(이름: `BRIDGE_API_KEY`, `BRIDGE_PASSPHRASE`, `IPICK_TELEGRAM_ID`).
-5. `refresh.py` 와 `app.py` 안의 `URL`(=`https://YOUR_DOMAIN/ipick_bridge/api.php`)을 자기 브릿지 주소로 바꿉니다.
+5. `app.py` 위쪽의 세 주소를 자기 것으로 바꿉니다: `URL`(=`https://YOUR_DOMAIN/ipick_bridge/api.php`),
+   그리고 브릿지 대시보드의 `내 지갑` 화면에서 복사한 `FEED_URL`·`ORDER_URL`(둘 다 `token=YOUR_FEED_TOKEN`).
+   `refresh.py` 를 스냅샷용으로 쓸 때는 그 안의 `URL` 도 같이 바꿉니다.
 6. 피클에서 `index.html` 로 미니앱을 만듭니다(`mini-app create index.html --icon 📈`).
-7. “몇 분마다 잔고 맞춰 줘”라고 해서 `refresh.py` → `mini-app state set snap` 을 도는 예약을 등록합니다.
-8. 차트의 실시간 캔들·시세를 쓰려면 `app.py` 를 띄웁니다(`pip install flask` 후 `flask --app app run`, 기본 포트 5000).
-   `refresh.py` 와 같은 세 환경변수(`BRIDGE_API_KEY`, `BRIDGE_PASSPHRASE`, `IPICK_TELEGRAM_ID`)를 읽습니다.
+   `app.py` 가 같이 올라가고, 이제 5분 갱신 예약 없이도 화면을 열 때마다 최신 잔고가 나옵니다.
+   (`,snap` 스냅샷 예약을 함께 돌리는 것은 선택입니다.)
+7. 차트의 실시간 캔들·시세를 쓰려면 `app.py` 를 띄웁니다(`pip install flask` 후 `flask --app app run`, 기본 포트 5000).
+   캔들을 브릿지 `get_candles` 로 받을 때만 세 환경변수(`BRIDGE_API_KEY`, `BRIDGE_PASSPHRASE`, `IPICK_TELEGRAM_ID`)를 읽고, 없으면 업비트 공개 캔들로 대체합니다.
    응답은 `DATA_DIR`(기본 현재 폴더)에 3~15초 짧게 파일 캐시해 연타해도 거래소 요청이 몰리지 않습니다.
 
 ## 동작 방식

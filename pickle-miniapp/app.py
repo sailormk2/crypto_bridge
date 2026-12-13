@@ -4,6 +4,7 @@
 - 비밀값은 셸 환경변수(BRIDGE_API_KEY, IPICK_TELEGRAM_ID, BRIDGE_PASSPHRASE)에서만 읽는다.
 - 비밀값이 없으면 조용히 실패하고, 페이지는 스냅샷에 담긴 캔들로 그린다.
 """
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -17,8 +18,11 @@ from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 
-URL = "https://YOUR_DOMAIN/ipick_bridge/api.php"  # 자기 브릿지 주소로 바꾸세요
+URL = "https://YOUR_DOMAIN/ipick_bridge/api.php"
+FEED_URL = "https://YOUR_DOMAIN/ipick_bridge/utils/feed.php?token=YOUR_FEED_TOKEN"
+ORDER_URL = "https://YOUR_DOMAIN/ipick_bridge/utils/order.php?token=YOUR_FEED_TOKEN"
 TIMEFRAMES = {"15": "15", "60": "60", "240": "240", "day": "1440"}
+KST = timezone(timedelta(hours=9))
 
 
 def secret(name):
@@ -180,6 +184,204 @@ def tickers():
     except OSError:
         pass
     return jsonify(answer)
+
+
+def _market_names():
+    cache_dir = os.environ.get("DATA_DIR") or "."
+    local_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "markets.json")
+    cache_path = os.path.join(cache_dir, "markets_all.json")
+    for path, max_age in ((local_path, None), (cache_path, 86400)):
+        try:
+            if max_age is not None and time.time() - os.path.getmtime(path) >= max_age:
+                continue
+            with open(path, encoding="utf-8") as fp:
+                rows = json.load(fp)
+            if isinstance(rows, list) and rows:
+                out = {}
+                for r in rows:
+                    m = r.get("market") or ""
+                    if m.startswith("KRW-"):
+                        out[m] = (r.get("name") or r.get("korean_name") or "", r.get("en") or r.get("english_name") or "")
+                if out:
+                    return out
+        except OSError:
+            pass
+    try:
+        req = urllib.request.Request("https://api.upbit.com/v1/market/all?isDetails=false", headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as res:
+            rows = json.loads(res.read().decode())
+        if isinstance(rows, list):
+            try:
+                with open(cache_path, "w", encoding="utf-8") as fp:
+                    json.dump(rows, fp, ensure_ascii=False)
+            except OSError:
+                pass
+            return {r["market"]: (r.get("korean_name") or "", r.get("english_name") or "") for r in rows if (r.get("market") or "").startswith("KRW-")}
+    except Exception:
+        pass
+    return {}
+
+
+def _tickers_map(markets):
+    wanted = sorted({m for m in markets if m and m.startswith("KRW-")})
+    if not wanted:
+        return {}
+    try:
+        url = "https://api.upbit.com/v1/ticker?markets=" + ",".join(wanted)
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as res:
+            rows = json.loads(res.read().decode())
+        return {r["market"]: r for r in rows if isinstance(r, dict)}
+    except Exception:
+        out = {}
+        for m in wanted:
+            try:
+                req = urllib.request.Request("https://api.upbit.com/v1/ticker?markets=" + m, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=5) as res:
+                    rows = json.loads(res.read().decode())
+                if isinstance(rows, list) and rows:
+                    out[m] = rows[0]
+            except Exception:
+                continue
+        return out
+
+
+@app.get("/api/snap")
+def snap():
+    force = request.args.get("force") == "1"
+    cache_dir = os.environ.get("DATA_DIR") or "."
+    cache_path = os.path.join(cache_dir, "snap_cache.json")
+    if not force:
+        try:
+            if time.time() - os.path.getmtime(cache_path) < 5:
+                with open(cache_path, encoding="utf-8") as fp:
+                    return jsonify(json.load(fp))
+        except OSError:
+            pass
+    try:
+        req = urllib.request.Request(FEED_URL, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=10) as res:
+            feed = json.loads(res.read().decode())
+    except Exception as exc:
+        return jsonify(success=False, error=f"feed_error: {type(exc).__name__}")
+    if not isinstance(feed, dict) or not feed.get("success"):
+        return jsonify(success=False, error=(feed or {}).get("error") or "feed_failed")
+
+    krw = float(feed.get("krw") or 0)
+    held = []
+    for row in feed.get("coins") or []:
+        currency = row.get("currency")
+        try:
+            amount = float(row.get("balance") or 0) + float(row.get("locked") or 0)
+        except (TypeError, ValueError):
+            amount = 0.0
+        if not currency or currency == "KRW" or amount <= 0:
+            continue
+        held.append({"currency": currency, "amount": amount, "avg": float(row.get("avg_buy_price") or 0)})
+
+    names = _market_names()
+    fallback = {"PDA": ("플레이랩", "PlayDapp")}
+
+    def name_of(currency):
+        got = names.get("KRW-" + currency)
+        if got and got[0]:
+            return got
+        return fallback.get(currency, ("", currency))
+
+    prices = _tickers_map(["KRW-" + c["currency"] for c in held])
+    coins = []
+    coin_total = 0.0
+    for item in held:
+        market = "KRW-" + item["currency"]
+        price = float((prices.get(market) or {}).get("trade_price") or 0)
+        value = price * item["amount"]
+        coin_total += value
+        pnl = (price / item["avg"] - 1) * 100 if item["avg"] > 0 else 0.0
+        coins.append(
+            {
+                "currency": item["currency"],
+                "name": name_of(item["currency"])[0],
+                "en": name_of(item["currency"])[1] or item["currency"],
+                "amount": f"{item['amount']:.8f}".rstrip("0").rstrip("."),
+                "avg": item["avg"],
+                "price": price,
+                "value": round(value),
+                "pnl": round(pnl, 2),
+                "pnl_amount": round(value - item["avg"] * item["amount"]),
+                "listed": market in prices,
+            }
+        )
+    coins.sort(key=lambda c: -c["value"])
+
+    open_rows = (feed.get("orders") or [])[:20]
+    order_prices = _tickers_map([r.get("market") for r in open_rows if r.get("market")])
+    orders = []
+    for row in open_rows:
+        market = row.get("market", "")
+        price = float(row.get("price") or 0)
+        volume = float(row.get("remaining_volume") or row.get("volume") or 0)
+        current = float((order_prices.get(market) or {}).get("trade_price") or 0)
+        gap = round((price / current - 1) * 100, 2) if current > 0 and price > 0 else None
+        gain = round((price - current) * volume) if current > 0 and price > 0 else None
+        orders.append(
+            {
+                "uuid": row.get("uuid", ""),
+                "market": market,
+                "side": row.get("side", ""),
+                "price": row.get("price", ""),
+                "volume": row.get("remaining_volume") or row.get("volume") or "",
+                "current": current,
+                "gap": gap,
+                "gain": gain,
+                "name": name_of(market.replace("KRW-", ""))[0],
+                "created_at": row.get("created_at", ""),
+            }
+        )
+
+    answer = {
+        "success": True,
+        "krw": round(krw, 2),
+        "coins": coins,
+        "coin_total": round(coin_total),
+        "total": round(krw + coin_total),
+        "orders": orders,
+        "closed": [],
+        "charts": {},
+        "checked_at": datetime.now(KST).strftime("%m-%d %H:%M"),
+    }
+    try:
+        with open(cache_path, "w", encoding="utf-8") as fp:
+            json.dump(answer, fp, ensure_ascii=False)
+    except OSError:
+        pass
+    return jsonify(answer)
+
+
+@app.post("/api/cancel")
+def cancel():
+    body = request.get_json(silent=True) or {}
+    uuid = str(body.get("uuid") or "").strip()
+    cancel_all = bool(body.get("all"))
+    if not uuid and not cancel_all:
+        return jsonify(success=False, error="missing_target"), 400
+    cache_dir = os.environ.get("DATA_DIR") or "."
+    cache_path = os.path.join(cache_dir, "snap_cache.json")
+    try:
+        os.remove(cache_path)
+    except OSError:
+        pass
+    payload = {"uuid": uuid} if uuid else {"action": "cancel_all"}
+    try:
+        req = urllib.request.Request(
+            ORDER_URL,
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            return jsonify(json.loads(res.read().decode()))
+    except Exception as exc:
+        return jsonify(success=False, error=f"cancel_error: {type(exc).__name__}")
 
 
 @app.get("/api/load")
