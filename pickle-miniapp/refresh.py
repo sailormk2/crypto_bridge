@@ -1,6 +1,6 @@
 """iPick 브릿지 스냅샷 만들기.
 
-닷홈 PHP 브릿지에서 잔고·미체결·최근 체결을 받고, 업비트 공개 시세로 평가금액·수익률을 계산해
+PHP 브릿지에서 잔고·미체결·최근 체결을 받고, 업비트 공개 시세로 평가금액·수익률을 계산해
 drafts/ipick/snapshot.json 에 쓴다. 이 파일을 mini-app state 'snap' 으로 밀어 넣으면 화면이 갱신된다.
 """
 import hashlib
@@ -16,6 +16,17 @@ TEL = os.environ["IPICK_TELEGRAM_ID"].strip()
 PW = os.environ["BRIDGE_PASSPHRASE"].strip()
 URL = "https://YOUR_DOMAIN/ipick_bridge/api.php"  # 자기 브릿지 주소로 바꾸세요
 OUT = "drafts/ipick/snapshot.json"
+
+
+def load_reserved():
+    """예약 주문 대장: uuid -> {"label": "...", "cancel_at": "YYYY-MM-DDTHH:MM:SS+09:00"}"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reserved.json")
+    try:
+        with open(path, encoding="utf-8") as fp:
+            data = json.load(fp)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def call(payload):
@@ -59,6 +70,81 @@ def market_names():
         return {}
 
 
+CANDLE_PATHS = {
+    "15": "/candles/minutes/15",
+    "60": "/candles/minutes/60",
+    "240": "/candles/minutes/240",
+    "day": "/candles/days",
+}
+
+
+TIMEFRAMES = {"15": "15", "60": "60", "240": "240", "day": "1440"}
+
+
+def bridge_candles(market, unit, count=40):
+    """브릿지(get_candles) → 크립토아이봇 레디스. 과거→최신으로 오므로 뒤집어 최신→과거로 맞춘다."""
+    try:
+        res = call(
+            {
+                "action": "get_candles",
+                "symbol": market,
+                "timeframe": TIMEFRAMES[unit],
+                "limit": count,
+            }
+        )
+    except Exception:
+        return []
+    rows = res.get("candles") if isinstance(res, dict) else None
+    out = []
+    for row in reversed(rows if isinstance(rows, list) else []):
+        try:
+            out.append(
+                {
+                    "t": str(row.get("date") or "")[5:16],
+                    "o": float(row["open"]),
+                    "h": float(row["high"]),
+                    "l": float(row["low"]),
+                    "c": float(row["close"]),
+                    "v": float(row.get("volume") or 0),
+                }
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def candles(market, unit, count=40):
+    """업비트 공개 캔들(키 불필요). 최신→과거 순으로 오는 것을 그대로 둔다. 브릿지가 비었을 때만 쓰는 대체 경로."""
+    url = (
+        "https://api.upbit.com/v1"
+        + CANDLE_PATHS[unit]
+        + "?market="
+        + market
+        + "&count="
+        + str(count)
+    )
+    try:
+        rows = json.loads(urllib.request.urlopen(url, timeout=15).read().decode())
+    except Exception:
+        return []
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            out.append(
+                {
+                    "t": (row.get("candle_date_time_kst") or "")[5:16].replace("T", " "),
+                    "o": float(row["opening_price"]),
+                    "h": float(row["high_price"]),
+                    "l": float(row["low_price"]),
+                    "c": float(row["trade_price"]),
+                    "v": float(row.get("candle_acc_trade_volume") or 0),
+                }
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def tickers(markets):
     """상장된 마켓만 골라 시세를 받는다. 상장폐지된 코인은 건너뛴다."""
     listed = known_markets()
@@ -88,6 +174,14 @@ def main():
     balance = call({"action": "get_balance"})
     if not balance.get("success"):
         raise SystemExit("balance failed: " + json.dumps(balance, ensure_ascii=False)[:200])
+
+    bridge_version = ""
+    try:
+        health = call({"action": "health"})
+        if health.get("success"):
+            bridge_version = str(health.get("version") or "")
+    except Exception:
+        pass
 
     krw = 0.0
     held = []
@@ -165,12 +259,16 @@ def main():
                 "gap": gap,
                 "gain": gain,
                 "name": name_of(market.replace("KRW-", ""))[0],
+                "created_at": row.get("created_at", ""),
             }
         )
+        reserved = load_reserved().get(row.get("uuid", ""))
+        if reserved:
+            orders[-1]["reserved"] = reserved
 
     closed = []
-    done = call({"action": "get_closed_orders", "limit": 6})
-    for row in (done.get("orders") or [])[:6]:
+    done = call({"action": "get_closed_orders", "limit": 100})
+    for row in (done.get("orders") or [])[:100]:
         closed.append(
             {
                 "market": row.get("market", ""),
@@ -181,6 +279,19 @@ def main():
             }
         )
 
+    charts = {}
+    for item in coins[:6]:
+        market = "KRW-" + item["currency"]
+        if not item.get("listed", True):
+            continue
+        sets = {}
+        for unit in ("15", "60", "240", "day"):
+            rows = bridge_candles(market, unit, 40) or candles(market, unit, 40)
+            if rows:
+                sets[unit] = rows
+        if sets:
+            charts[market] = sets
+
     snapshot = {
         "success": True,
         "krw": round(krw, 2),
@@ -189,6 +300,8 @@ def main():
         "total": round(krw + coin_total),
         "orders": orders,
         "closed": closed,
+        "charts": charts,
+        "bridge_version": bridge_version,
         "checked_at": time.strftime("%m-%d %H:%M"),
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
