@@ -427,41 +427,6 @@ switch ($action) {
             'rateLimit' => $res['rateLimit'] ?? null
         ]);
 
-    case 'get_candles':
-        $symbol = $input['symbol'] ?? $input['market'] ?? null;
-        if (!$symbol) {
-            respondJson(400, ['success' => false, 'error' => 'Missing symbol for get_candles']);
-        }
-        $unit = $input['unit'] ?? $input['interval'] ?? '60';
-        $count = (int) ($input['count'] ?? 200);
-        $res = $upbit->getCandles($symbol, $unit, $count);
-        if ($res['status'] !== 200 || !is_array($res['data']) || isset($res['data']['error'])) {
-            respondJson(mapHttpStatus($res['status']), [
-                'success' => false,
-                'error' => formatUpbitError($res['data'], $res['status']),
-                'rateLimit' => $res['rateLimit'] ?? null
-            ]);
-        }
-        $candles = [];
-        foreach ($res['data'] as $row) {
-            if (!is_array($row)) { continue; }
-            $candles[] = [
-                'at' => $row['candle_date_time_kst'] ?? '',
-                'open' => $row['opening_price'] ?? 0,
-                'high' => $row['high_price'] ?? 0,
-                'low' => $row['low_price'] ?? 0,
-                'close' => $row['trade_price'] ?? 0,
-                'volume' => $row['candle_acc_trade_volume'] ?? 0,
-            ];
-        }
-        respondJson(200, [
-            'success' => true,
-            'market' => $symbol,
-            'unit' => $unit,
-            'candles' => $candles,
-            'rateLimit' => $res['rateLimit'] ?? null
-        ]);
-
     case 'cancel_order':
         $uuid = $input['uuid'] ?? $input['orderId'] ?? null;
         if (!$uuid) {
