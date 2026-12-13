@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>크립토아이봇 · 피클</title>
+<style>
+  :root{
+    --bg:#0b0f17; --card:#121926; --line:#1f2a3b; --text:#e9eefb; --muted:#7f8ea8;
+    --accent:#ff9a2e; --buy:#ff4d5f; --sell:#3f8cff; --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --bg:#f6f3ec; --card:#ffffff; --line:#e4dccd; --text:#171a20; --muted:#6f6b62;
+      --accent:#d97706; --buy:#d92b3f; --sell:#2b6fd9; --shadow:0 8px 24px rgba(40,30,10,.08);
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:Jua,Pretendard,system-ui,-apple-system,sans-serif;
+    font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
+    padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 28px);
+  }
+  main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  @media (min-width:760px){
+    main{max-width:900px;display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+    .bar,.hero,.wide{grid-column:1 / -1}
+  }
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+  .brand{display:flex;align-items:center;white-space:nowrap;flex:0 1 auto;min-width:0}
+  .brand .logo{display:block;height:26px;width:auto;max-width:100%;
+    filter:drop-shadow(0 3px 10px rgba(255,120,40,.25))}
+  .brand .logo text{font-family:Jua,Pretendard,sans-serif;font-weight:400}
+  .status{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;flex:0 0 auto}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .dot.ok{background:#2fbf71;box-shadow:0 0 0 4px rgba(47,191,113,.14)}
+  .refresh{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;
+    padding:5px 11px;font-size:12px}
+
+  .hero{position:relative;overflow:hidden;background:var(--card);border:1px solid var(--line);
+    border-radius:20px;padding:22px 20px 20px;box-shadow:var(--shadow)}
+  .hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.65}
+  .label{font-family:Jua,Pretendard,sans-serif;font-size:12.5px;
+    letter-spacing:0;color:var(--muted);font-weight:400}
+  .big{font-family:Jua,Pretendard,sans-serif;font-size:clamp(32px,10vw,46px);font-weight:400;
+    letter-spacing:-.01em;margin:6px 0 2px}
+  .big small{font-size:.45em;font-weight:500;color:var(--muted);margin-left:6px;letter-spacing:0}
+  .meta{font-size:12.5px;color:var(--muted)}
+  .split{display:flex;gap:18px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  .split div{flex:1}
+  .split .k{font-size:11px;color:var(--muted)}
+  .split .v{font-family:Jua,Pretendard,sans-serif;font-size:15px;font-weight:400;margin-top:2px}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 16px 12px}
+  .card h2{font-size:14px;font-weight:400;margin:0 0 10px;color:var(--muted);
+    font-family:Jua,Pretendard,sans-serif;letter-spacing:0}
+  .card h2 em{font-style:normal;color:var(--accent);margin-left:4px}
+
+  ul{list-style:none;margin:0;padding:0}
+  li{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:10px 0;border-bottom:1px solid var(--line)}
+  li:last-child{border-bottom:0}
+  .sym{font-size:10px;color:var(--muted);letter-spacing:.04em;margin-top:1px;font-weight:600;
+    font-family:Pretendard,sans-serif;opacity:.85}
+  .mkt{font-family:Jua,Pretendard,sans-serif;font-size:14.5px;font-weight:400;letter-spacing:0}
+  .sub{font-size:11.5px;color:var(--muted);margin-top:1px}
+  .amt{font-family:Jua,Pretendard,sans-serif;font-size:14.5px;text-align:right}
+  .up{color:var(--buy)} .down{color:var(--sell)}
+  .fillhint{color:var(--accent);opacity:.95;margin-top:2px}
+  .tag{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:6px}
+  .tag.bid{color:var(--buy);background:rgba(255,77,95,.14)}
+  .tag.ask{color:var(--sell);background:rgba(63,140,255,.14)}
+  .empty{padding:12px 0 16px;color:var(--muted);font-size:13px}
+
+  .seg{display:flex;gap:6px;background:var(--bg);padding:4px;border-radius:12px;margin-bottom:12px}
+  .seg button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-weight:700;
+    font-size:13.5px;padding:9px 0;border-radius:9px;cursor:pointer}
+  .seg button.on{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+  .seg button.on[data-side="bid"]{color:var(--buy)}
+  .seg button.on[data-side="ask"]{color:var(--sell)}
+
+  input{width:100%;font:inherit;font-size:14px;color:var(--text);background:var(--bg);
+    border:1px solid var(--line);border-radius:11px;padding:11px 12px;margin-bottom:8px;appearance:none}
+  .picked{display:flex;align-items:center;justify-content:space-between;background:var(--bg);
+    border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:8px;font-size:13.5px}
+  .picked b{font-family:Jua,Pretendard,sans-serif;font-weight:400}
+  .mlist{max-height:190px;overflow-y:auto;margin-bottom:10px;border-radius:10px}
+  .mlist button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;
+    background:none;border:0;border-bottom:1px solid var(--line);color:var(--text);
+    font:inherit;font-size:13.5px;padding:10px 4px;cursor:pointer;text-align:left}
+  .mlist button span:first-child{font-family:Jua,Pretendard,sans-serif;font-weight:400;font-size:13.5px;
+    color:var(--muted);min-width:72px}
+  .chips{display:flex;gap:7px;margin:12px 0}
+  .chips button{flex:1;min-width:0;font:inherit;font-size:13px;font-weight:600;color:var(--muted);
+    background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 0;cursor:pointer}
+  .chips button.on{border-color:var(--accent);color:var(--accent);background:rgba(255,148,60,.12)}
+  .barwrap{background:var(--bg);border:1px solid var(--line);border-radius:13px;padding:12px 14px 10px;margin-bottom:8px}
+  .barhead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+  .barhead span{font-size:11.5px;color:var(--muted)}
+  .barhead b{font-family:Jua,Pretendard,sans-serif;font-weight:400;font-size:16px;color:var(--accent)}
+  .slider{position:relative;height:22px;display:flex;align-items:center;cursor:pointer;
+    touch-action:none;user-select:none;-webkit-user-select:none}
+  .slider .track{position:absolute;left:0;right:0;height:10px;border-radius:999px;background:rgba(255,148,60,.18)}
+  .slider .fill{position:absolute;left:0;height:10px;border-radius:999px;background:var(--accent);width:20%}
+  .slider .knob{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--accent);
+    border:3px solid var(--card);box-shadow:0 1px 4px rgba(0,0,0,.35);transform:translateX(-50%);left:20%}
+  .barfoot{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:8px}
+  .cta{display:block;text-align:center;text-decoration:none;background:var(--accent);
+    color:#0b0f17;font-weight:800;font-size:14.5px;padding:14px;border-radius:13px}
+  .hint{font-size:11.5px;color:var(--muted);margin:8px 2px 4px;line-height:1.45}
+  .cancelAll{display:block;text-align:center;text-decoration:none;margin-top:10px;padding:10px;
+    border:1px solid rgba(255,110,110,.45);border-radius:11px;color:#ff8a8a;font-size:13px;font-weight:700}
+  .cancelAll[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="bar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 222 38" role="img" aria-label="크립토아이봇 피클">
+        <defs>
+          <linearGradient id="lgBadge" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffcf94"/><stop offset="55%" stop-color="#ff9a4a"/><stop offset="1" stop-color="#ff6f22"/>
+          </linearGradient>
+          <linearGradient id="lgWord" x1="0" y1="0" x2="1" y2="0.6">
+            <stop offset="0" stop-color="#ffc078"/><stop offset="1" stop-color="#ff6f22"/>
+          </linearGradient>
+          <linearGradient id="lgShine" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <g>
+          <rect x="1" y="3" width="32" height="32" rx="11" fill="url(#lgBadge)"/>
+          <rect x="1" y="3" width="32" height="33" rx="11" fill="url(#lgShine)"/>
+          <rect x="6.5" y="13" width="21" height="15" rx="5.5" fill="#fff" opacity=".95"/>
+          <circle cx="12.6" cy="20.5" r="1.9" fill="#ff7a2f"/>
+          <circle cx="21.4" cy="20.5" r="1.9" fill="#ff7a2f"/>
+          <rect x="16.2" y="7.4" width="1.7" height="5.2" rx=".85" fill="#fff"/>
+          <circle cx="17" cy="6.4" r="2" fill="#fff"/>
+        </g>
+        <text x="40" y="27" font-size="20" textLength="103" lengthAdjust="spacingAndGlyphs" fill="currentColor">크립토아이봇</text>
+        <g stroke="#ff8a3d" stroke-width="2.4" fill="none" opacity=".95">
+          <circle cx="152" cy="19" r="5.4"/><circle cx="162" cy="19" r="5.4"/>
+        </g>
+        <text x="168" y="27" font-size="20" textLength="46" lengthAdjust="spacingAndGlyphs" fill="url(#lgWord)">피클</text>
+      </svg></div>
+    <div class="status"><i class="dot" id="dot"></i><span id="statusText">—</span>
+      <a class="refresh" href="prompt:크립토아이봇 피클에서 잔고를 지금 기준으로 새로 고쳐 줘.">갱신</a></div>
+  </div>
+
+  <section class="hero">
+    <div class="label">총 평가금액</div>
+    <div class="big" id="total">—</div>
+    <div class="meta" id="updated">아직 불러온 기록이 없어요</div>
+    <div class="split">
+      <div><div class="k">주문 가능</div><div class="v" id="krw">—</div></div>
+      <div><div class="k">코인 평가</div><div class="v" id="coinTotal">—</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>보유 자산</h2>
+    <ul id="coins"><li class="empty">—</li></ul>
+  </section>
+
+  <section class="card" id="dustCard" hidden>
+    <h2>소액 자산 <em id="dustCount"></em></h2>
+    <ul id="dust"></ul>
+  </section>
+
+  <section class="card">
+    <h2>미체결 주문 <em id="orderCount"></em></h2>
+    <ul id="orders"><li class="empty">—</li></ul>
+    <a class="cancelAll" id="cancelAll" hidden
+      href="prompt:크립토아이봇 피클에서 미체결 주문 전부 취소해 줘.">미체결 주문 전부 취소</a>
+  </section>
+
+  <section class="card">
+    <h2>주문 요청</h2>
+    <div class="seg" id="side">
+      <button data-side="bid" class="on">매수</button>
+      <button data-side="ask">매도</button>
+    </div>
+    <div class="picked"><b id="pickedName">KRW-BTC</b><span id="pickedKor">비트코인</span></div>
+    <input id="msearch" type="search" placeholder="종목 검색 — 이름이나 심볼" autocomplete="off">
+    <div class="mlist" id="mlist"></div>
+    <div class="chips" id="amounts">
+      <button data-amt="10000">1만</button>
+      <button data-amt="20000" class="on">2만</button>
+      <button data-amt="50000">5만</button>
+      <button data-amt="custom">직접</button>
+    </div>
+    <div class="barwrap">
+      <div class="barhead"><span>금액 조절</span><b id="barAmt">20,000원</b></div>
+      <div class="slider" id="bars">
+        <div class="track"></div>
+        <div class="fill" id="slideFill"></div>
+        <div class="knob" id="slideKnob"></div>
+      </div>
+      <div class="barfoot"><span>0</span><span>5만</span><span>10만원</span></div>
+    </div>
+    <input id="customAmt" type="number" inputmode="numeric" placeholder="금액 (원)" hidden>
+    <a class="cta" id="send" href="prompt:브릿지 미니앱에서 고른 조건으로 업비트 주문 넣어 줘.">이 조건으로 주문 요청</a>
+    <p class="hint">요청하면 제가 조건을 확인하고 실제 주문을 넣어요.</p>
+  </section>
+
+  <section class="card">
+    <h2>최근 체결</h2>
+    <ul id="closed"><li class="empty">—</li></ul>
+  </section>
+</main>
+
+<script>
+(function () {
+  var dot = document.getElementById('dot');
+  var statusText = document.getElementById('statusText');
+
+  function money(v) {
+    var n = Number(v || 0);
+    if (!isFinite(n)) return '—';
+    return new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 }).format(Math.floor(n));
+  }
+  function num(v) {
+    var n = Number(v || 0);
+    if (!isFinite(n) || n === 0) return v ? String(v) : '0';
+    return new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 8 }).format(n);
+  }
+  function sideLabel(s) { return s === 'bid' ? '매수' : '매도'; }
+  function row(html) { var li = document.createElement('li'); li.innerHTML = html; return li; }
+
+  function read(key) {
+    try { var raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
+    catch (e) { return null; }
+  }
+
+  function render(snap) {
+    if (!snap || !snap.success) {
+      dot.className = 'dot';
+      statusText.textContent = '기록 없음';
+      document.getElementById('updated').textContent = '위 갱신을 눌러 지금 잔고를 불러와요';
+      return;
+    }
+    dot.className = 'dot ok';
+    statusText.textContent = '연결됨';
+    document.getElementById('total').innerHTML = money(snap.total) + '<small>원</small>';
+    document.getElementById('updated').textContent = '기준 ' + (snap.checked_at || '—');
+    document.getElementById('krw').textContent = money(snap.krw);
+    document.getElementById('coinTotal').textContent = money(snap.coin_total);
+
+    var coins = snap.coins || [];
+    var list = document.getElementById('coins');
+    list.innerHTML = '';
+    var visible = coins.filter(function (c) { return Number(c.value) >= 5000; });
+    var hidden = coins.filter(function (c) { return Number(c.value) < 5000; });
+    if (!visible.length) list.appendChild(row('<span class="empty">5,000원이 넘는 보유 코인이 없어요</span>'));
+    visible.forEach(function (c) {
+      var cls = c.pnl >= 0 ? 'up' : 'down';
+      var sign = c.pnl >= 0 ? '+' : '';
+      var priceText = c.listed === false ? '상장폐지' : money(c.price) + '원';
+      var li = row(
+        '<div><div class="mkt">' + (c.name || c.currency) + '</div>' +
+        '<div class="sym">' + c.currency + '</div>' +
+        '<div class="sub">' + num(c.amount) + '개 · 평단 ' + money(c.avg) + ' · 현재 ' + priceText + '</div></div>' +
+        '<div class="amt">' + money(c.value) +
+        '<div class="sub ' + cls + '">' + sign + money(c.pnl_amount) + ' (' + sign + c.pnl + '%)</div></div>'
+      );
+      li.className = 'pick';
+      li.addEventListener('click', function () {
+        if (typeof pickMarket === 'function') pickMarket('KRW-' + c.currency, c.currency);
+      });
+      list.appendChild(li);
+    });
+
+    var dustList = document.getElementById('dust');
+    var dustCard = document.getElementById('dustCard');
+    dustList.innerHTML = '';
+    document.getElementById('dustCount').textContent = hidden.length ? hidden.length + '개' : '';
+    dustCard.hidden = !hidden.length;
+    hidden.forEach(function (c) {
+      var cls = c.pnl >= 0 ? 'up' : 'down';
+      var sign = c.pnl >= 0 ? '+' : '';
+      var li = row(
+        '<div><div class="mkt">' + (c.name || c.currency) + '</div>' +
+        '<div class="sym">' + c.currency + '</div>' +
+        '<div class="sub">' + num(c.amount) + '개 · 현재 ' + money(c.price) + '원</div></div>' +
+        '<div class="amt">' + money(c.value) +
+        '<div class="sub ' + cls + '">' + sign + c.pnl + '%</div></div>'
+      );
+      li.className = 'pick';
+      li.addEventListener('click', function () {
+        if (typeof pickMarket === 'function') pickMarket('KRW-' + c.currency, c.currency);
+      });
+      dustList.appendChild(li);
+    });
+
+    var orders = snap.orders || [];
+    document.getElementById('orderCount').textContent = orders.length ? orders.length + '건' : '';
+    var ol = document.getElementById('orders');
+    ol.innerHTML = '';
+    if (!orders.length) ol.appendChild(row('<span class="empty">미체결 주문 없음</span>'));
+    var cancelAll = document.getElementById('cancelAll');
+    if (cancelAll) cancelAll.hidden = !orders.length;
+    orders.forEach(function (o) {
+      var hasGap = o.gap !== null && o.gap !== undefined && !!o.current;
+      var cls = hasGap && o.gap >= 0 ? 'up' : 'down';
+      var sign = hasGap && o.gap >= 0 ? '+' : '';
+      ol.appendChild(row(
+        '<div><div class="mkt">' + (o.name || (o.market || '').replace('KRW-', '')) +
+        ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span></div>' +
+        '<div class="sub">' + num(o.price) + '원 · ' + num(o.volume) + '</div></div>' +
+        '<div class="amt">' + money(Number(o.price) * Number(o.volume)) +
+        (hasGap ?
+          '<div class="sub ' + cls + '">' + sign + money(o.gain) + '원 (' + sign + o.gap.toFixed(1) + '%)</div>'
+          : '') +
+        '</div>'
+      ));
+    });
+
+    var closed = snap.closed || [];
+    var cl = document.getElementById('closed');
+    cl.innerHTML = '';
+    if (!closed.length) cl.appendChild(row('<span class="empty">최근 체결 없음</span>'));
+    closed.forEach(function (o) {
+      cl.appendChild(row(
+        '<div><div class="mkt">' + (o.market || '').replace('KRW-', '') +
+        ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span></div>' +
+        '<div class="sub">' + num(o.volume) + ' · ' + (o.state === 'done' ? '체결' : '취소') + '</div></div>' +
+        '<div class="amt">' + num(o.price) + '</div>'
+      ));
+    });
+  }
+
+  render(read('snap'));
+  window.addEventListener('storage', function () { render(read('snap')); });
+  setInterval(function () { render(read('snap')); }, 4000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') render(read('snap'));
+  });
+
+  // --- 종목 고르기 ---
+  var markets = read('markets') || [];
+  var selected = { market: 'KRW-BTC', name: '비트코인' };
+  var pickedName = document.getElementById('pickedName');
+  var pickedKor = document.getElementById('pickedKor');
+  var mlist = document.getElementById('mlist');
+  var msearch = document.getElementById('msearch');
+
+  function drawList(keyword) {
+    var q = (keyword || '').trim().toUpperCase();
+    mlist.innerHTML = '';
+    if (!markets.length) {
+      mlist.innerHTML = '<p class="empty">종목 목록을 아직 못 받았어요. 갱신을 눌러 주세요.</p>';
+      return;
+    }
+    if (!q) return;
+    var hits = markets.filter(function (m) {
+      return m.market.indexOf(q) > -1 || (m.name || '').indexOf(keyword.trim()) > -1 ||
+        (m.en || '').toUpperCase().indexOf(q) > -1;
+    }).slice(0, 40);
+    if (!hits.length) {
+      mlist.innerHTML = '<p class="empty">검색 결과가 없어요</p>';
+      return;
+    }
+    hits.forEach(function (m) {
+      var b = document.createElement('button');
+      b.innerHTML = '<span>' + m.market.replace('KRW-', '') + '</span><span>' + (m.name || '') + '</span>';
+      b.addEventListener('click', function () {
+        selected = { market: m.market, name: m.name };
+        pickedName.textContent = m.market;
+        pickedKor.textContent = m.name || '';
+        msearch.value = '';
+        drawList('');
+      });
+      mlist.appendChild(b);
+    });
+  }
+
+  msearch.addEventListener('input', function () { drawList(msearch.value); });
+  drawList('');
+
+  function pickMarket(market, label) {
+    selected = { market: market, name: label || '' };
+    pickedName.textContent = market;
+    pickedKor.textContent = label || '';
+    msearch.value = '';
+    drawList('');
+    var ticket = document.getElementById('send');
+    if (ticket && ticket.parentElement) {
+      ticket.parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+  window.pickMarket = pickMarket;
+
+  // --- 주문 티켓 ---
+  var side = 'bid';
+  var amount = 20000;
+  var custom = false;
+  var customInput = document.getElementById('customAmt');
+
+  document.getElementById('side').addEventListener('click', function (event) {
+    var b = event.target.closest('button');
+    if (!b) return;
+    side = b.dataset.side;
+    Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+  });
+
+  document.getElementById('amounts').addEventListener('click', function (event) {
+    var b = event.target.closest('button');
+    if (!b) return;
+    Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+    if (b.dataset.amt === 'custom') { custom = true; customInput.hidden = false; customInput.focus(); }
+    else { custom = false; customInput.hidden = true; amount = Number(b.dataset.amt); paintBars(); }
+  });
+
+  customInput.addEventListener('input', function () { amount = Number(customInput.value || 0); paintBars(); });
+
+  // --- 금액 슬라이드 (최대 10만원) ---
+  var STEP = 5000;
+  var MAX = 100000;
+  var N = MAX / STEP;
+  var barsEl = document.getElementById('bars');
+  var barAmt = document.getElementById('barAmt');
+  var fillEl = document.getElementById('slideFill');
+  var knobEl = document.getElementById('slideKnob');
+
+  function paintBars() {
+    var filled = Math.max(0, Math.min(N, Math.round(amount / STEP)));
+    var pct = (filled / N) * 100;
+    fillEl.style.width = pct + '%';
+    knobEl.style.left = pct + '%';
+    barAmt.textContent = money(amount) + '원';
+  }
+
+  function setFromPointer(clientX) {
+    var rect = barsEl.getBoundingClientRect();
+    var ratio = (clientX - rect.left) / rect.width;
+    var steps = Math.round(ratio * N);
+    if (steps < 1) steps = 1;
+    if (steps > N) steps = N;
+    amount = steps * STEP;
+    custom = false;
+    customInput.hidden = true;
+    customInput.value = '';
+    Array.prototype.forEach.call(document.getElementById('amounts').children, function (x) {
+      x.classList.toggle('on', Number(x.dataset.amt) === amount);
+    });
+    paintBars();
+  }
+
+  var dragging = false;
+  barsEl.addEventListener('pointerdown', function (e) {
+    dragging = true;
+    if (barsEl.setPointerCapture) { try { barsEl.setPointerCapture(e.pointerId); } catch (err) {} }
+    setFromPointer(e.clientX);
+    e.preventDefault();
+  });
+  barsEl.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    setFromPointer(e.clientX);
+    e.preventDefault();
+  });
+  function stopDrag() { dragging = false; }
+  barsEl.addEventListener('pointerup', stopDrag);
+  barsEl.addEventListener('pointercancel', stopDrag);
+  barsEl.addEventListener('pointerleave', stopDrag);
+
+  paintBars();
+
+  document.getElementById('send').addEventListener('click', function () {
+    var value = custom ? Number(customInput.value || 0) : amount;
+    try {
+      localStorage.setItem('ticket', JSON.stringify({
+        side: side, market: selected.market, name: selected.name, amount: value, at: Date.now()
+      }));
+    } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>
