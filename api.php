@@ -271,6 +271,61 @@ function mapHttpStatus($upbitStatus) {
     return 200;
 }
 
+// 5-1. Candles: Upbit public candle API directly, with a short shared cache.
+// The chart screen calls this on every tap, so the same symbol/timeframe is reused
+// for CANDLE_CACHE_SECONDS instead of hitting Upbit again.
+define('CANDLE_CACHE_SECONDS', 3);
+
+function candleCachePath($symbol, $timeframe, $limit) {
+    $dir = __DIR__ . '/data/candles';
+    if (!is_dir($dir)) { @mkdir($dir, 0755, true); }
+    return $dir . '/' . preg_replace('/[^A-Z0-9]/', '', $symbol) . '_' . $timeframe . '_' . $limit . '.json';
+}
+
+function fetchMarketCandles($symbol, $timeframe, $limit) {
+    if ($timeframe === '1440') {
+        $url = 'https://api.upbit.com/v1/candles/days?market=' . rawurlencode($symbol) . '&count=' . $limit;
+    } else {
+        $url = 'https://api.upbit.com/v1/candles/minutes/' . rawurlencode($timeframe) . '?market=' . rawurlencode($symbol) . '&count=' . $limit;
+    }
+    $curl = curl_init($url);
+    curl_setopt_array($curl, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => ['Accept: application/json'],
+    ]);
+    $body = curl_exec($curl);
+    $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+    curl_close($curl);
+    $rows = is_string($body) ? json_decode($body, true) : null;
+    if ($status !== 200 || !is_array($rows)) {
+        return ['ok' => false, 'status' => $status, 'candles' => []];
+    }
+    $out = [];
+    foreach (array_reverse($rows) as $row) { // Upbit returns newest first; emit oldest first.
+        if (!is_array($row) || !isset($row['opening_price'], $row['high_price'], $row['low_price'], $row['trade_price'])) {
+            continue;
+        }
+        $ts = (int) round(((int) ($row['timestamp'] ?? 0)) / 1000);
+        $out[] = [
+            'timestamp' => $ts * 1000,
+            'time' => $ts,
+            'date' => str_replace('T', ' ', (string) ($row['candle_date_time_kst'] ?? '')),
+            'open' => (float) $row['opening_price'],
+            'high' => (float) $row['high_price'],
+            'low' => (float) $row['low_price'],
+            'close' => (float) $row['trade_price'],
+            'volume' => (float) ($row['candle_acc_trade_volume'] ?? 0),
+            'tradeValue' => (float) ($row['candle_acc_trade_price'] ?? 0),
+        ];
+    }
+    return ['ok' => true, 'status' => $status, 'candles' => $out];
+}
+
 // 6. Action Dispatch
 switch ($action) {
     case 'get_candles':
@@ -283,17 +338,43 @@ switch ($action) {
         if (!function_exists('curl_init')) {
             respondJson(503, ['success' => false, 'error' => 'PHP curl extension is required']);
         }
-        $query = http_build_query(['symbol' => $symbol, 'tf' => $timeframe, 'limit' => $limit]);
-        $curl = curl_init('https://ai.ibotcrypto.shop/api/market/bridge-candles?' . $query);
-        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_HTTPHEADER => ['Accept: application/json']]);
-        $body = curl_exec($curl);
-        $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        curl_close($curl);
-        $result = is_string($body) ? json_decode($body, true) : null;
-        if ($status !== 200 || !is_array($result) || ($result['success'] ?? false) !== true || ($result['source'] ?? '') !== 'redis' || !isset($result['candles']) || !is_array($result['candles'])) {
-            respondJson(503, ['success' => false, 'error' => 'Candle data service unavailable']);
+        $cachePath = candleCachePath($symbol, $timeframe, $limit);
+        $cached = is_file($cachePath) ? json_decode((string) @file_get_contents($cachePath), true) : null;
+        $isFresh = is_array($cached) && (time() - (int) @filemtime($cachePath)) < CANDLE_CACHE_SECONDS;
+        if ($isFresh) {
+            respondJson(200, [
+                'success' => true,
+                'source' => 'cache',
+                'symbol' => $symbol,
+                'timeframe' => $timeframe,
+                'count' => count($cached['candles'] ?? []),
+                'candles' => $cached['candles'] ?? [],
+            ]);
         }
-        respondJson(200, $result);
+        $fetched = fetchMarketCandles($symbol, $timeframe, $limit);
+        if (!$fetched['ok'] || !$fetched['candles']) {
+            if (is_array($cached) && !empty($cached['candles'])) {
+                respondJson(200, [
+                    'success' => true,
+                    'source' => 'cache',
+                    'stale' => true,
+                    'symbol' => $symbol,
+                    'timeframe' => $timeframe,
+                    'count' => count($cached['candles']),
+                    'candles' => $cached['candles'],
+                ]);
+            }
+            respondJson(503, ['success' => false, 'error' => 'Candle data service unavailable', 'upbitStatus' => $fetched['status']]);
+        }
+        @file_put_contents($cachePath, json_encode(['candles' => $fetched['candles']], JSON_UNESCAPED_UNICODE), LOCK_EX);
+        respondJson(200, [
+            'success' => true,
+            'source' => 'upbit',
+            'symbol' => $symbol,
+            'timeframe' => $timeframe,
+            'count' => count($fetched['candles']),
+            'candles' => $fetched['candles'],
+        ]);
 
     case 'health':
         respondJson(200, [
