@@ -49,8 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['auto_update'])) {
         BridgeUpdater::checkAutomatically();
         if ($mayViewNotice) {
             $state = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
-            $notice = is_array($state) ? ($state['notice'] ?? null) : null;
-            if (!$notice && ($state['result'] ?? '') === 'updated' && !empty($state['version'])) $notice = ['type' => 'updated', 'version' => $state['version']];
+            $notice = BridgeUpdater::getValidNotice($state);
             header('Content-Type: application/json; charset=utf-8');
             echo json_encode(['notice' => $notice], JSON_UNESCAPED_UNICODE);
             exit;
@@ -767,8 +766,7 @@ function renderLogoSvg($suffix = 'main')
 <div id="customTooltip"></div>
 <?php if ($showSettings && $isLoggedIn):
     $savedAutoState = @json_decode((string) @file_get_contents(__DIR__ . '/data/auto_update_state.json'), true);
-    $savedAutoNotice = is_array($savedAutoState) ? ($savedAutoState['notice'] ?? null) : null;
-    if (!$savedAutoNotice && ($savedAutoState['result'] ?? '') === 'updated' && !empty($savedAutoState['version'])) $savedAutoNotice = ['type' => 'updated', 'version' => $savedAutoState['version']];
+    $savedAutoNotice = BridgeUpdater::getValidNotice($savedAutoState);
 ?>
 <div id="bridge-update-notice" role="status" aria-live="polite" hidden style="position:fixed; top:1rem; right:1rem; z-index:1000; max-width:min(340px, calc(100vw - 2rem)); padding:0.9rem 1rem; border:1px solid var(--border); border-radius:12px; background:var(--card-head); color:var(--text); box-shadow:0 8px 24px rgba(0,0,0,.2);">
     <button type="button" id="bridge-update-notice-close" aria-label="알림 닫기" style="float:right; margin-left:1rem; background:none; border:0; color:inherit; font-size:1.1rem; cursor:pointer;">×</button>

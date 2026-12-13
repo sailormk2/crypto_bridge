@@ -275,22 +275,37 @@ function mapHttpStatus($upbitStatus) {
 switch ($action) {
     case 'get_candles':
         $symbol = strtoupper(trim((string) ($input['symbol'] ?? '')));
-        $timeframe = (string) ($input['timeframe'] ?? '15');
+        $isBatch = array_key_exists('timeframes', $input);
+        $requested = $isBatch ? $input['timeframes'] : [$input['timeframe'] ?? '15'];
+        if (!is_array($requested) || count($requested) < 1 || count($requested) > 4) {
+            respondJson(400, ['success' => false, 'error' => 'Invalid timeframes']);
+        }
+        $aliases = ['15m' => '15', '1h' => '60', '60m' => '60', '4h' => '240', '240m' => '240', '1d' => '1440', '1440m' => '1440'];
+        $timeframes = [];
+        foreach ($requested as $value) {
+            if (!is_string($value) && !is_int($value)) respondJson(400, ['success' => false, 'error' => 'Invalid timeframe']);
+            $value = strtolower(trim((string) $value));
+            $timeframes[] = $aliases[$value] ?? $value;
+        }
         $limit = filter_var($input['limit'] ?? 200, FILTER_VALIDATE_INT);
-        if (!preg_match('/^KRW-[A-Z0-9]{1,20}$/', $symbol) || !in_array($timeframe, ['1', '3', '5', '10', '15', '30', '60', '240', '1440'], true) || $limit === false || $limit < 1 || $limit > 500) {
+        if (!preg_match('/^KRW-[A-Z0-9]{1,20}$/', $symbol) || count(array_unique($timeframes)) !== count($timeframes) || count(array_diff($timeframes, ['1', '3', '5', '10', '15', '30', '60', '240', '1440'])) > 0 || $limit === false || $limit < 1 || $limit > 500) {
             respondJson(400, ['success' => false, 'error' => 'Invalid symbol, timeframe or limit']);
         }
         if (!function_exists('curl_init')) {
             respondJson(503, ['success' => false, 'error' => 'PHP curl extension is required']);
         }
-        $query = http_build_query(['symbol' => $symbol, 'tf' => $timeframe, 'limit' => $limit]);
+        $query = http_build_query(['symbol' => $symbol, $isBatch ? 'timeframes' : 'tf' => $isBatch ? implode(',', $timeframes) : $timeframes[0], 'limit' => $limit]);
+        $candleTimestamp = (string) time();
+        $candleNonce = bin2hex(random_bytes(16));
+        $candleSignature = hash_hmac('sha256', "bridge-candles-v1\n{$telegramId}\n{$candleTimestamp}\n{$candleNonce}\n{$query}", $bridgeApiKey);
         $curl = curl_init('https://ai.ibotcrypto.shop/api/market/bridge-candles?' . $query);
-        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_HTTPHEADER => ['Accept: application/json']]);
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_HTTPHEADER => ['Accept: application/json', 'X-Bridge-User: ' . $telegramId, 'X-Bridge-Timestamp: ' . $candleTimestamp, 'X-Bridge-Nonce: ' . $candleNonce, 'X-Bridge-Signature: ' . $candleSignature]]);
         $body = curl_exec($curl);
         $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
         $result = is_string($body) ? json_decode($body, true) : null;
-        if ($status !== 200 || !is_array($result) || ($result['success'] ?? false) !== true || ($result['source'] ?? '') !== 'redis' || !isset($result['candles']) || !is_array($result['candles'])) {
+        $dataKey = $isBatch ? 'series' : 'candles';
+        if ($status !== 200 || !is_array($result) || ($result['success'] ?? false) !== true || ($result['source'] ?? '') !== 'redis' || !isset($result[$dataKey]) || !is_array($result[$dataKey])) {
             respondJson(503, ['success' => false, 'error' => 'Candle data service unavailable']);
         }
         respondJson(200, $result);
