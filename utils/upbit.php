@@ -309,5 +309,30 @@ class UpbitClient
         $query = http_build_query(['markets' => $market]);
         return $this->executeRequest('GET', '/ticker', $query, null, null, true, 2);
     }
+
+    /**
+     * Get Candles (Public endpoint, no JWT needed)
+     * unit: 1,3,5,10,15,30,60,240 (minutes) | day | week | month
+     */
+    public function getCandles($market, $unit = '60', $count = 200)
+    {
+        $unit = strtolower(trim((string) $unit));
+        $count = max(1, min(200, (int) $count));
+        if (in_array($unit, ['day', 'days', 'd'], true)) {
+            $path = '/candles/days';
+        } elseif (in_array($unit, ['week', 'weeks', 'w'], true)) {
+            $path = '/candles/weeks';
+        } elseif (in_array($unit, ['month', 'months', 'mo'], true)) {
+            $path = '/candles/months';
+        } else {
+            $mins = (int) preg_replace('/\D/', '', $unit);
+            if (!in_array($mins, [1, 3, 5, 10, 15, 30, 60, 240], true)) {
+                $mins = 60;
+            }
+            $path = '/candles/minutes/' . $mins;
+        }
+        $query = http_build_query(['market' => $market, 'count' => $count]);
+        return $this->executeRequest('GET', $path, $query, null, null, true, 2);
+    }
 }
 ?>
