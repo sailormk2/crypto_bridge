@@ -40,18 +40,10 @@ $done = false;
 $selfRemoved = false;
 $kept = false;
 
-// 이미 파일이 있으면 만들지 않고, 지금 쓰이는 피드 주소만 보여 준다.
+// 기존 토큰은 이 공개 설정 페이지에서 조회하지 않는다.
 if (is_file($secretPath)) {
-    $existing = include $secretPath;
-    $token = is_array($existing) ? trim((string) ($existing['token'] ?? '')) : '';
-    if ($token !== '') {
-        $done = true;
-        $kept = true;
-        $base = rtrim(str_replace('\\', '/', dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
-        $feedUrl = 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . $base . '/utils/feed.php?token=' . $token;
-    } else {
-        $error = 'data/auto_secret.php 는 있지만 token 값이 비어 있습니다. 파일을 지우고 이 페이지를 다시 열어 주세요.';
-    }
+    $kept = true;
+    $error = '이미 피드가 설정되어 있습니다. 로그인한 대시보드에서 피드 주소를 확인하세요.';
 } elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $passphrase = trim((string) ($_POST['passphrase'] ?? ''));
     $config = bridge_load_config($root);
@@ -134,7 +126,7 @@ if (is_file($secretPath)) {
                 <p><?php echo $selfRemoved ? '이 설정 페이지는 방금 삭제되었습니다.' : '이 파일(utils/feed_setup.php)은 직접 삭제해 주세요.'; ?></p>
             <?php endif; ?>
         </div>
-    <?php elseif (!$done): ?>
+    <?php elseif (!$done && !$kept): ?>
         <div class="card">
             <form method="post" autocomplete="off">
                 <label for="passphrase">복호화 암호</label>
