@@ -58,3 +58,14 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 - 결과는 `data/feed_cache.json` 에 15초 캐시되어 잦은 요청에도 거래소 호출 한도를 아낍니다.
 - 토큰 교체: `data/auto_secret.php` 의 `token` 을 새 64자리 16진수로 바꾸고, 이 주소를 쓰는 쪽(미니앱 백엔드의 `FEED_URL`)의 토큰도 함께 바꿉니다. 파일이 없거나 토큰이 비면 피드는 `503` 과 안내 JSON 을 돌려줍니다.
 - 피드 주소를 아는 사람은 잔고를 볼 수 있으므로 링크를 공개하지 말고, 필요하면 토큰을 교체하세요.
+
+## 미체결 주문 취소 (`utils/order.php`)
+
+피클 미니앱이 크레딧을 거치지 않고 미체결 주문 하나를 바로 취소할 때 쓰는 엔드포인트입니다. 피드와 **같은 토큰**(`data/auto_secret.php` 의 `token`)을 `?token=` 또는 `X-Feed-Token` 헤더로 보내고, HTTPS 에서만 동작합니다.
+
+- 주소: `https://<도메인>/<설치경로>/utils/order.php?token=<64자리 토큰>`
+- 요청: `POST`, JSON `{"uuid":"..."}` 또는 `{"identifier":"..."}` (form 본문도 같음). 둘 다 보내면 둘 다 맞아야 합니다.
+- 취소할 수 있는 주문은 **지금 미체결 목록에 있는 주문뿐**입니다. 서버가 먼저 `getOpenOrders()` 로 확인하고, 없으면 거래소를 건드리지 않고 `404 order_not_open` 으로 거절합니다(임의 uuid 차단).
+- 응답: `{"success":true,"canceled":{uuid, market, side, price, volume, identifier}, "canceled_at":"..."}`. 실패는 `success:false` 와 `error`(`invalid_request`·`order_not_open`·`already_canceled`·`too_many_requests`·`cancel_failed`·`orders_query_failed` 등)이며 거래소 오류는 상태 코드와 오류 이름만 `detail` 에 담습니다. 이 저장소의 다른 API 처럼 거절도 **HTTP 200 본문**으로 오고 상태는 `httpStatus`(400·401·404·405·409·429·503)에 담깁니다(공유 호스팅이 4xx 본문을 HTML 로 바꾸는 것을 피함). HTTPS 가 아니면 `403` 평문입니다.
+- **취소만** 합니다. 주문 생성·정정은 없습니다. 같은 주문은 `data/order_cancel_log.json` 기록으로 한 번만 취소하고, IP 당 10초에 6건까지만 받습니다(`data/order_rate.json`). 두 파일 모두 `data/` 안에 있고 `.gitignore` 에 들어 있습니다.
+- 토큰·패스프레이즈·거래소 키·내부 예외 메시지는 응답과 로그에 남기지 않습니다. 이 주소를 아는 사람은 미체결 주문을 취소할 수 있으므로 링크를 공개하지 말고, 필요하면 피드와 함께 토큰을 교체하세요.
