@@ -4,11 +4,24 @@ class BridgeUpdater
 {
     private static $repo = 'sailormk2/crypto_bridge';
     private static $branch = 'main';
-    private static $managedFiles = ['README.md', 'AGENT_INSTALL.md', 'api.php', 'index.php', 'dashboard.php', 'utils/crypto.php', 'utils/upbit.php', 'utils/journal.php', 'utils/updater.php', 'VERSION'];
+    private static $managedFiles = ['README.md', 'AGENT_INSTALL.md', 'api.php', 'index.php', 'dashboard.php', 'utils/crypto.php', 'utils/upbit.php', 'utils/journal.php', 'utils/bridge_core.php', 'utils/auto_tick.php', 'utils/auto_tick_cron.md', 'utils/updater.php', 'VERSION'];
 
     public static function getCurrentVersion() {
         $file = __DIR__ . '/../VERSION';
         return is_file($file) ? trim((string) file_get_contents($file)) : '2.0.0';
+    }
+    /** 현재 설치 버전과 일치하지 않는 이전 업데이트 알림은 표시하지 않는다. */
+    public static function getValidNotice($state) {
+        if (!is_array($state)) return null;
+        $notice = $state['notice'] ?? null;
+        if (!$notice && ($state['result'] ?? '') === 'updated' && !empty($state['version'])) {
+            $notice = ['type' => 'updated', 'version' => $state['version']];
+        }
+        if (!is_array($notice) || !is_string($notice['version'] ?? null) || !preg_match('/^\d+\.\d+\.\d+$/', $notice['version'])) return null;
+        $comparison = version_compare($notice['version'], self::getCurrentVersion());
+        if (($notice['type'] ?? '') === 'updated' && $comparison === 0) return $notice;
+        if (($notice['type'] ?? '') === 'available' && $comparison > 0) return $notice;
+        return null;
     }
     private static function fetchUrl($url) {
         if (!function_exists('curl_init')) throw new RuntimeException('PHP curl 확장이 필요합니다.');
@@ -46,10 +59,7 @@ class BridgeUpdater
             $state = json_decode(stream_get_contents($fp), true) ?: [];
             if (time() < (int) ($state['nextCheck'] ?? 0)) return;
             // 실행 중 프로세스가 중단되어도 짧은 간격으로 재시도하지 않는다.
-            $notice = $state['notice'] ?? null;
-            if (!$notice && ($state['result'] ?? '') === 'updated' && !empty($state['version'])) {
-                $notice = ['type' => 'updated', 'version' => $state['version']];
-            }
+            $notice = self::getValidNotice($state);
             $state = ['lastAttempt' => time(), 'nextCheck' => time() + 3600, 'result' => 'checking', 'notice' => $notice];
             ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state)); fflush($fp);
             $check = self::checkLatestVersion();

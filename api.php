@@ -1,10 +1,7 @@
 <?php
-// 리버스 프록시는 신뢰할 수 있는 프록시에서만 환경 변수를 설정한다.
-$bridgeHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == 443);
-if (!$bridgeHttps && getenv('IPICK_TRUST_PROXY_HTTPS') === '1') {
-    $bridgeHttps = strtolower(trim($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
-}
-if (!$bridgeHttps) {
+// 공용 자격증명/요청 처리(utils/bridge_core.php)를 자동 실행 스크립트와 함께 쓴다.
+require_once __DIR__ . '/utils/bridge_core.php';
+if (!bridge_request_is_https()) {
     http_response_code(403);
     exit('HTTPS required');
 }
@@ -43,18 +40,7 @@ function getClientIp() {
 }
 
 function getRequestHeader($name) {
-    $serverKey = 'HTTP_' . strtoupper(str_replace('-', '_', $name));
-    if (isset($_SERVER[$serverKey])) {
-        return trim((string) $_SERVER[$serverKey]);
-    }
-    if (function_exists('getallheaders')) {
-        foreach (getallheaders() as $k => $v) {
-            if (strcasecmp($k, $name) === 0) {
-                return trim((string) $v);
-            }
-        }
-    }
-    return '';
+    return bridge_request_header($name);
 }
 
 function checkAndRecordRateLimit($ip, $isFailure = false) {
@@ -144,15 +130,7 @@ function checkAndStoreNonce($nonce) {
 }
 
 // 1. Load Config (prefer PHP-guarded config.php, fallback to legacy config.json)
-$configPhpPath = __DIR__ . '/data/config.php';
-$configJsonPath = __DIR__ . '/data/config.json';
-$config = null;
-
-if (file_exists($configPhpPath)) {
-    $config = include $configPhpPath;
-} elseif (file_exists($configJsonPath)) {
-    $config = json_decode(file_get_contents($configJsonPath), true);
-}
+$config = bridge_load_config(__DIR__);
 
 if (!is_array($config)) {
     respondJson(503, ['success' => false, 'error' => 'Bridge is not configured. Run index.php first.']);
@@ -235,15 +213,13 @@ if ((string) ($config['telegramId'] ?? '') !== (string) $telegramId) {
     respondJson(403, ['success' => false, 'error' => 'Telegram ID mismatch']);
 }
 
-$accessKey = Crypto::decrypt($config['upbitKey'] ?? '', $passphrase);
-$secretKey = Crypto::decrypt($config['upbitSecret'] ?? '', $passphrase);
-
-if (!$accessKey || !$secretKey) {
+$made = bridge_make_upbit($config, (string) $passphrase);
+if (empty($made['client'])) {
     checkAndRecordRateLimit($clientIp, true);
     respondJson(401, ['success' => false, 'error' => 'Invalid passphrase. Decryption failed.']);
 }
 
-$upbit = new UpbitClient($accessKey, $secretKey);
+$upbit = $made['client'];
 
 function formatUpbitError($data, $status = 0) {
     if (is_array($data) && isset($data['error'])) {

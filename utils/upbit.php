@@ -302,6 +302,16 @@ class UpbitClient
     }
 
     /**
+     * Get Single Order by client identifier (idempotent order lookup)
+     * 주문 접수 결과가 불명확할 때 재전송 전에 사용한다.
+     */
+    public function getOrderByIdentifier($identifier)
+    {
+        $query = http_build_query(['identifier' => $identifier]);
+        return $this->executeRequest('GET', '/order', $query, null, $query, true, 2);
+    }
+
+    /**
      * Get Ticker (Public endpoint, no JWT needed, still uses SSL & retry)
      */
     public function getTicker($market)

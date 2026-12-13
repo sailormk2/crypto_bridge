@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dry_run": true,
+  "rules": [
+    {
+      "id": "xrp-tp-sl",
+      "market": "KRW-XRP",
+      "enabled": false,
+      "take_profit_percent": 10,
+      "stop_loss_percent": 5,
+      "volume": null,
+      "max_order_krw": 300000,
+      "cooldown_seconds": 3600
+    }
+  ]
+}
