@@ -542,6 +542,7 @@ switch ($action) {
             'rateLimit' => $res['rateLimit'] ?? null
         ]);
 
+    case 'order_once':
     case 'order':
         $symbol = $input['symbol'] ?? null;
         $side = $input['side'] ?? 'buy';
@@ -574,7 +575,7 @@ switch ($action) {
             $orderParams['identifier'] = (string) $identifier;
         }
 
-        $res = $upbit->placeOrder($orderParams);
+        $res = $upbit->placeOrder($orderParams, $action !== 'order_once');
         $isSuccess = ($res['status'] === 200 || $res['status'] === 201);
 
         respondJson($isSuccess ? 200 : mapHttpStatus($res['status']), [

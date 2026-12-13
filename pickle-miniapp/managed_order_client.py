@@ -1,4 +1,4 @@
-"""크립토아이봇 관리 주문 요청 클라이언트. 서버 계약 확정 전에는 사용하지 않는다."""
+"""크립토아이봇의 즉시 주문 요청 및 저장 상태 조회 클라이언트."""
 
 import hashlib
 import hmac
@@ -16,8 +16,8 @@ class ManagedOrderError(Exception):
 
 
 def request_managed_order(action, payload, *, endpoint=None, api_key=None, telegram_id=None):
-    """제안된 계약을 사용한다. 자동 재시도 및 브릿지 직접 주문 대체는 하지 않는다."""
-    if action not in ('create', 'status', 'cancel') or not isinstance(payload, dict):
+    """자동 재시도 및 브릿지 직접 주문 대체는 하지 않는다."""
+    if action not in ('create', 'status') or not isinstance(payload, dict):
         raise ManagedOrderError('올바르지 않은 요청입니다.')
     endpoint = endpoint or os.environ.get('IPICK_MANAGED_ORDER_URL', '')
     api_key = api_key or os.environ.get('BRIDGE_API_KEY', '')

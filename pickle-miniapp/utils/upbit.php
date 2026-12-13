@@ -184,12 +184,12 @@ class UpbitClient
     /**
      * Place Order (never blindly retried to prevent duplicate orders)
      */
-    public function placeOrder($params)
+    public function placeOrder($params, $allowRetry = true)
     {
         $query = http_build_query($params);
         $jsonBody = json_encode($params);
         // Only allow retry on 429 if caller supplied a unique identifier (idempotent)
-        $hasIdentifier = !empty($params['identifier']);
+        $hasIdentifier = $allowRetry && !empty($params['identifier']);
         return $this->executeRequest('POST', '/orders', null, $jsonBody, $query, $hasIdentifier, 1);
     }
 
