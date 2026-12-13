@@ -273,6 +273,28 @@ function mapHttpStatus($upbitStatus) {
 
 // 6. Action Dispatch
 switch ($action) {
+    case 'get_candles':
+        $symbol = strtoupper(trim((string) ($input['symbol'] ?? '')));
+        $timeframe = (string) ($input['timeframe'] ?? '15');
+        $limit = filter_var($input['limit'] ?? 200, FILTER_VALIDATE_INT);
+        if (!preg_match('/^KRW-[A-Z0-9]{1,20}$/', $symbol) || !in_array($timeframe, ['1', '3', '5', '10', '15', '30', '60', '240', '1440'], true) || $limit === false || $limit < 1 || $limit > 500) {
+            respondJson(400, ['success' => false, 'error' => 'Invalid symbol, timeframe or limit']);
+        }
+        if (!function_exists('curl_init')) {
+            respondJson(503, ['success' => false, 'error' => 'PHP curl extension is required']);
+        }
+        $query = http_build_query(['symbol' => $symbol, 'tf' => $timeframe, 'limit' => $limit]);
+        $curl = curl_init('https://ai.ibotcrypto.shop/api/market/bridge-candles?' . $query);
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_HTTPHEADER => ['Accept: application/json']]);
+        $body = curl_exec($curl);
+        $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+        $result = is_string($body) ? json_decode($body, true) : null;
+        if ($status !== 200 || !is_array($result) || ($result['success'] ?? false) !== true || ($result['source'] ?? '') !== 'redis' || !isset($result['candles']) || !is_array($result['candles'])) {
+            respondJson(503, ['success' => false, 'error' => 'Candle data service unavailable']);
+        }
+        respondJson(200, $result);
+
     case 'health':
         respondJson(200, [
             'success' => true,

@@ -26,11 +26,14 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 - `get_order`: 단건 주문 조회 (미지정 시 미체결 전체)
 - `get_closed_orders`: 체결 완료 주문 조회 (`state=done`)
 - `get_ticker`: 현재가 조회
+- `get_candles`: 크립토아이봇 Redis에 있는 업비트 원화마켓 캔들 조회. `symbol`은 `KRW-BTC` 형식, `timeframe`은 분 단위 문자열(`1`, `3`, `5`, `10`, `15`, `30`, `60`, `240`, `1440`), `limit`은 1~500이다. 기본값은 15분 200개이며, Redis에 없으면 빈 배열을 반환한다.
 - `order`: 매수/매도 주문 실행 (시장가/지정가, `identifier` 지원)
 - `cancel_order`: 단건 주문 취소 (이미 취소된 주문 멱등 처리)
 - `cancel_all`: 특정 종목 미체결 일괄 취소
 - `cancel_and_new`: 취소 후 재주문 (`/orders/cancel_and_new`)
 
 기존 CBC 암호문을 새 형식으로 바꾸려면 대시보드에서 거래소 API 키를 다시 저장하세요. `bridgeApiKey`가 없는 구형 설정은 재설정이 필요합니다. 자동 업데이트는 GitHub 공개 main의 고정 커밋과 Git blob 해시를 사용하며 서명 검증은 제공하지 않습니다.
+
+`get_candles`도 기존 액션처럼 POST 본문에 `action`, `telegramId`, `passphrase`를 넣고 브릿지 API 키로 HMAC 서명해야 합니다. 브릿지 설정의 IP 허용 목록도 적용됩니다. 서명 키와 암호는 홈페이지 서버에서 보관하고 브라우저 코드에 넣지 마세요. 응답은 `source: redis`, `count`, `candles`를 포함합니다. 브릿지는 HTTP 200 안의 `httpStatus`로 오류 상태를 전달하므로 `success`와 `httpStatus`를 함께 확인하세요. 크립토아이봇 서버에 해당 전용 API가 배포되어 있어야 사용할 수 있습니다.
 
 대시보드 방문 시 백그라운드에서 새 버전을 확인하고 자동 설치합니다. 정상 확인 후 6시간, 실패 후 1시간 동안 재시도를 제한합니다. 방문자가 없거나 브라우저에서 JavaScript가 꺼져 있으면 실행되지 않습니다. 최초 자동화 버전 설치는 기존 대시보드 업데이트 버튼 또는 수동 파일 교체가 필요합니다. 업데이트 결과는 `data/auto_update_state.json`에서 확인할 수 있습니다. 설치 후 `index.php` 삭제는 선택 사항입니다.
