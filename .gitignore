@@ -23,3 +23,6 @@ data/auto_tick.log.1
 data/reserved.json.tmp-*
 data/auto_state.json.tmp-*
 data/auto_rules.json.tmp-*
+
+__pycache__/
+*.pyc

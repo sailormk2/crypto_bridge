@@ -58,6 +58,38 @@ if (!function_exists('bridge_load_config')) {
     }
 }
 
+if (!function_exists('bridge_verify_scheduled_request')) {
+    /** 자동 실행 HTTP 요청은 메서드·경로·본문까지 서명하고 nonce 재사용을 차단한다. */
+    function bridge_verify_scheduled_request($root, $apiKey, $method, $uri, $body, $headers, $now = null)
+    {
+        $now = $now === null ? time() : (int) $now;
+        $keyId = (string) ($headers['keyId'] ?? '');
+        $timestamp = (string) ($headers['timestamp'] ?? '');
+        $nonce = (string) ($headers['nonce'] ?? '');
+        $signature = (string) ($headers['signature'] ?? '');
+        if (!is_string($apiKey) || trim($apiKey) === '' || !ctype_digit($timestamp) ||
+            abs($now - (int) $timestamp) > 60 || !preg_match('/^[a-f0-9]{32}$/', $nonce) ||
+            !preg_match('/^[a-f0-9]{64}$/', $signature) ||
+            !hash_equals(substr(hash('sha256', $apiKey), 0, 16), $keyId)) return false;
+        $message = $timestamp . '.' . $nonce . '.' . strtoupper($method) . '.' . $uri . '.' . $body;
+        if (!hash_equals(hash_hmac('sha256', $message, $apiKey), $signature)) return false;
+        $fp = @fopen(rtrim($root, '/\\') . '/data/scheduled_nonces.json', 'c+');
+        if (!$fp) return false;
+        if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
+        $raw = stream_get_contents($fp);
+        $entries = $raw === '' ? [] : json_decode($raw, true);
+        if (!is_array($entries)) { flock($fp, LOCK_UN); fclose($fp); return false; }
+        foreach ($entries as $n => $at) if ($now - (int) $at > 120) unset($entries[$n]);
+        if (isset($entries[$nonce])) { flock($fp, LOCK_UN); fclose($fp); return false; }
+        $entries[$nonce] = $now;
+        rewind($fp);
+        $ok = ftruncate($fp, 0) && fwrite($fp, json_encode($entries)) !== false && fflush($fp);
+        flock($fp, LOCK_UN);
+        fclose($fp);
+        return $ok;
+    }
+}
+
 if (!function_exists('bridge_make_upbit')) {
     /**
      * 패스프레이즈로 거래소 키를 복호화해 UpbitClient 를 만든다.

@@ -404,6 +404,25 @@ switch ($action) {
             'rateLimit' => $res['rateLimit'] ?? null
         ]);
 
+    case 'get_order_by_identifier':
+        $identifier = $input['identifier'] ?? null;
+        if (!is_string($identifier) || trim($identifier) === '' || strlen($identifier) > 128) {
+            respondJson(400, ['success' => false, 'error' => 'Invalid identifier']);
+        }
+        $res = $upbit->getOrderByIdentifier($identifier);
+        if ($res['status'] !== 200 || isset($res['data']['error'])) {
+            respondJson(mapHttpStatus($res['status']), [
+                'success' => false,
+                'error' => formatUpbitError($res['data'], $res['status']),
+                'rateLimit' => $res['rateLimit'] ?? null
+            ]);
+        }
+        respondJson(200, [
+            'success' => true,
+            'order' => $res['data'],
+            'rateLimit' => $res['rateLimit'] ?? null
+        ]);
+
     case 'get_closed_orders':
         $symbol = $input['symbol'] ?? null;
         $limit = $input['limit'] ?? 20;

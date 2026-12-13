@@ -1,20 +1,9 @@
 <?php
 /**
- * iPick Bridge - 서버측 자동 실행 (run_once)
+ * iPick Bridge - 중단된 기존 자동 실행기
  *
- * 한 번 돌고 끝나는 스크립트다. 크론이나 외부 스케줄러가 5분 간격으로 호출하면
- * 예약/조건 주문 대장(data/reserved.json)을 읽어
- *   1) 유효시간(cancel_at)이 지난 미체결 주문을 취소하고
- *   2) 조건(condition)이 충족된 주문을 브릿지 api.php 와 같은 방식으로 거래소에 내고
- *   3) data/auto_rules.json 에 사용자가 적어 둔 익절/손절 규칙이 있으면 시장가로 매도한다.
- * 피클 토큰(크레딧)이나 채팅 요청에는 의존하지 않는다.
- *
- * 실행 (CLI, 크론):
- *   php /path/to/ipick_bridge/utils/auto_tick.php
- * 실행 (HTTP, 외부 무료 스케줄러):
- *   https://도메인/ipick_bridge/utils/auto_tick.php?token=발급받은토큰
- * 준비:
- *   php utils/auto_tick.php --init-secret   (토큰 생성, 패스프레이즈는 안내에 따라 입력)
+ * 직접 실행은 차단한다. 주문 관리 주체는 크립토아이봇으로 이전한다.
+ * 기존 예약·규칙 파일은 삭제하지 않으며, 이관 완료 전까지 자동 처리되지 않는다.
  *
  * 안전 원칙
  *   - 주문 결과가 불명확하면(타임아웃·5xx·응답 해석 실패) 다시 보내지 않고 거래소 주문 상태를 먼저 확인한다.
@@ -1399,6 +1388,20 @@ if (!function_exists('auto_tick_main')) {
             auto_tick_respond(503, ['success' => false, 'error' => '브릿지가 설정되지 않았습니다(data/config.php 없음).'], $isCli);
             exit(1);
         }
+        if (!$isCli) {
+            $body = (string) file_get_contents('php://input');
+            $headers = [
+                'keyId' => bridge_request_header('X-Bridge-Key-Id'),
+                'timestamp' => bridge_request_header('X-Bridge-Timestamp'),
+                'nonce' => bridge_request_header('X-Bridge-Nonce'),
+                'signature' => bridge_request_header('X-Bridge-Signature'),
+            ];
+            if (!bridge_verify_scheduled_request($root, $config['bridgeApiKey'] ?? '',
+                $_SERVER['REQUEST_METHOD'] ?? '', $_SERVER['REQUEST_URI'] ?? '', $body, $headers)) {
+                auto_tick_respond(401, ['success' => false, 'error' => '브릿지 API 키 서명이 없거나 올바르지 않습니다.'], false);
+                exit;
+            }
+        }
         $passphrase = trim((string) ($secret['passphrase'] ?? ''));
         if ($passphrase === '') {
             auto_tick_respond(503, [
@@ -1631,6 +1634,9 @@ if (!function_exists('auto_tick_is_direct_execution')) {
 }
 
 if (auto_tick_is_direct_execution()) {
-    auto_tick_main(isset($argv) ? $argv : []);
+    http_response_code(503);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => '브릿지 자체 자동 실행이 중단되었습니다. 기존 예약은 크립토아이봇으로 이관하기 전까지 자동 처리되지 않습니다.'], JSON_UNESCAPED_UNICODE);
+    exit(1);
 }
 ?>
