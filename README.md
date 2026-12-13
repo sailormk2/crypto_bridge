@@ -61,11 +61,49 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 ## 미체결 주문 취소 (`utils/order.php`)
 
-피클 미니앱이 크레딧을 거치지 않고 미체결 주문 하나를 바로 취소할 때 쓰는 엔드포인트입니다. 피드와 **같은 토큰**(`data/auto_secret.php` 의 `token`)을 `?token=` 또는 `X-Feed-Token` 헤더로 보내고, HTTPS 에서만 동작합니다.
+피클 미니앱이 크레딧을 거치지 않고 미체결 주문을 바로 취소할 때 쓰는 엔드포인트입니다(단건 취소·전부 취소). 피드와 **같은 토큰**(`data/auto_secret.php` 의 `token`)을 `?token=` 또는 `X-Feed-Token` 헤더로 보내고, HTTPS 에서만 동작합니다.
 
 - 주소: `https://<도메인>/<설치경로>/utils/order.php?token=<64자리 토큰>`
-- 요청: `POST`, JSON `{"uuid":"..."}` 또는 `{"identifier":"..."}` (form 본문도 같음). 둘 다 보내면 둘 다 맞아야 합니다.
+- 요청: `POST`, JSON `{"uuid":"..."}` 또는 `{"identifier":"..."}` (form 본문도 같음). 둘 다 보내면 둘 다 맞아야 합니다. `action` 이 없으면 예전처럼 단건 취소입니다.
 - 취소할 수 있는 주문은 **지금 미체결 목록에 있는 주문뿐**입니다. 서버가 먼저 `getOpenOrders()` 로 확인하고, 없으면 거래소를 건드리지 않고 `404 order_not_open` 으로 거절합니다(임의 uuid 차단).
 - 응답: `{"success":true,"canceled":{uuid, market, side, price, volume, identifier}, "canceled_at":"..."}`. 실패는 `success:false` 와 `error`(`invalid_request`·`order_not_open`·`already_canceled`·`too_many_requests`·`cancel_failed`·`orders_query_failed` 등)이며 거래소 오류는 상태 코드와 오류 이름만 `detail` 에 담습니다. 이 저장소의 다른 API 처럼 거절도 **HTTP 200 본문**으로 오고 상태는 `httpStatus`(400·401·404·405·409·429·503)에 담깁니다(공유 호스팅이 4xx 본문을 HTML 로 바꾸는 것을 피함). HTTPS 가 아니면 `403` 평문입니다.
 - **취소만** 합니다. 주문 생성·정정은 없습니다. 같은 주문은 `data/order_cancel_log.json` 기록으로 한 번만 취소하고, IP 당 10초에 6건까지만 받습니다(`data/order_rate.json`). 두 파일 모두 `data/` 안에 있고 `.gitignore` 에 들어 있습니다.
 - 토큰·패스프레이즈·거래소 키·내부 예외 메시지는 응답과 로그에 남기지 않습니다. 이 주소를 아는 사람은 미체결 주문을 취소할 수 있으므로 링크를 공개하지 말고, 필요하면 피드와 함께 토큰을 교체하세요.
+
+### 미체결 전부 취소 (`{"action":"cancel_all"}`)
+
+미니앱의 '전부 취소'를 피클(에이전트)을 거치지 않고 브릿지에서 바로 처리할 때 씁니다. 같은 주소·같은 토큰·POST·HTTPS 조건이고, 레이트리밋도 같습니다.
+
+- 요청: `POST` JSON `{"action":"cancel_all"}` (form `action=cancel_all` 도 같음).
+- 대상은 **서버가 방금 조회한 미체결 목록 전부**입니다. 클라이언트는 취소 대상을 지정할 수 없습니다.
+- 일부가 실패해도 나머지는 계속 취소하고 결과를 한 번에 돌려줍니다. 미체결이 0건이면 거절하지 않고 `canceledCount: 0` 인 성공을 돌려줍니다(화면이 "취소할 주문이 없어요"를 띄울 수 있게).
+- 응답 예시:
+
+```json
+{"success":true,"action":"cancel_all","httpStatus":200,
+ "canceled":[{"uuid":"...","market":"KRW-BTC","side":"bid","price":null,"volume":"0.0001","identifier":null,"result":"canceled"}],
+ "canceledCount":1,"failed":[],"failedCount":0,"checkedAt":"2026-12-14T09:12:03+09:00"}
+```
+
+- 일부 실패하면 `success:false`, `error:"cancel_partial"`, `message` 와 함께 `failed` 배열(`uuid`·`market`·`side`·`identifier`·`result:"failed"`·`error`·`detail`)이 옵니다. 이미 취소된 주문은 `alreadyCanceled:true` 로 성공 처리됩니다. 미체결 목록 조회 자체가 실패하면 아무것도 취소하지 않고 `orders_query_failed` 를 돌려줍니다.
+- **주의**: 이 주소를 아는 사람은 미체결 주문을 전부 취소할 수 있습니다. 링크를 공개하지 말고, 토큰을 바꿀 때는 `data/auto_secret.php` 의 `token` 과 미니앱이 들고 있는 상수(피드·취소 엔드포인트 주소)를 **함께** 교체하세요.
+
+## 크립토아이봇 관리 주문 대행 (`utils/managed.php`)
+
+피클 미니앱/에이전트가 크립토아이봇의 관리 주문 API(`https://ai.ibotcrypto.shop/api/pickle-orders`)를 부를 때, 작업 환경 IP 가 크립토아이봇 화이트리스트에 없어 직접 호출이 403 으로 막히면 브릿지 서버가 대신 서명해 보내고 결과만 돌려줍니다. 피드와 **같은 토큰**을 쓰고 HTTPS·POST 에서만 동작합니다.
+
+- 주소: `https://<도메인>/<설치경로>/utils/managed.php?token=<64자리 토큰>`
+- 요청: `POST` JSON `{"action":"create"|"status","requestId":"...","order":{...}}`
+  - `{"action":"create","requestId":"ord-20261214-1","order":{"symbol":"KRW-BTC","side":"buy","type":"limit","price":100000000,"quantity":0.0001}}`
+  - `{"action":"status","requestId":"ord-20261214-1"}`
+  - `requestId` 는 1~100자의 영문·숫자·`. _ : -` 이고 요청마다 고유해야 합니다(같은 요청의 재전송·상태 조회는 같은 ID).
+  - `order` 안의 필드(symbol·side·type·price·quantity·amount)는 브릿지가 해석하지 않고 그대로 전달합니다. 유효시간·가격 조건·익절·손절 관리는 여전히 크립토아이봇 몫입니다.
+- 인증은 두 겹입니다. ① 미니앱→브릿지는 피드 토큰. ② 브릿지→크립토아이봇은 `data/config.php` 의 `bridgeApiKey` 로 `X-Bridge-Key-Id`(sha256 앞 16자)·`X-Bridge-Timestamp`(초)·`X-Bridge-Nonce`(32자 hex)·`X-Bridge-Signature`(HMAC-SHA256, `timestamp.nonce.rawBody`)를 만들어 붙입니다. 키가 `v2:` 로 시작하면 `data/auto_secret.php` 의 `passphrase` 로 AES-GCM 복호화하고, 평문으로 저장된 구형 설정도 그대로 씁니다.
+- `telegramId` 는 클라이언트가 보내지 않습니다. 브릿지가 `data/config.php` 의 값을 넣습니다. 본문에 `telegramId`·`passphrase`·`apiKey`(중첩 포함)나 객체 안의 `action` 이 오면 `400 invalid_request` 로 거절합니다.
+- 보낼 주소는 `IPICK_MANAGED_ORDER_URL` 환경변수 → `data/config.php` 의 `managedOrderUrl` → 기본 `https://ai.ibotcrypto.shop/api/pickle-orders` 순서입니다. HTTPS 가 아니면 보내지 않고, 리디렉션은 따라가지 않으며, 연결 5초·전체 15초에서 끊습니다. 응답은 64KB까지만 읽습니다.
+- 응답: 성공은 `{"success":true,"httpStatus":200,"action":"create","requestId":"...","bridge":{"forwarded_at":"..."}, ...크립토아이봇 응답 필드}`. 크립토아이봇이 거절하면 `{"success":false,"error":"managed_rejected","detail":"<상태> <오류 이름>","httpStatus":...,"requestId":"...","managed":{...}}`.
+- 오류 코드: `invalid_request`(400), `invalid_token`(401), `method_not_allowed`(405), `too_many_requests`(429), `bridge_config_missing`·`bridge_credentials_unavailable`·`endpoint_invalid`(503), `managed_unavailable`(502: 연결 실패·타임아웃·응답 판독 실패), `managed_rejected`(크립토아이봇 거절). 거절도 **HTTP 200 본문**으로 오고 실제 상태는 `httpStatus` 에 담깁니다. HTTPS 가 아니면 `403` 평문입니다.
+- **한 번만 보냅니다(자동 재시도 없음).** 타임아웃·`managed_unavailable` 처럼 결과가 불명확하면 새 주문을 만들지 말고 같은 `requestId` 로 `status` 를 먼저 조회하세요.
+- 키·토큰·패스프레이즈는 응답·로그·예외 메시지에 남기지 않습니다. IP 당 10초에 10건까지만 받고(`data/managed_rate.json`), 시각·action·requestId·결과만 `data/managed_log.json` 에 남기며 본문은 기록하지 않습니다(둘 다 `data/` 안, `.gitignore`).
+- **주의**: 이 주소를 아는 사람은 주문 생성(`create`)까지 요청할 수 있습니다. 링크를 공개하지 말고, 필요하면 피드와 함께 토큰을 교체하세요. 브릿지를 거친다고 주문 조건 검증이 생기는 것은 아닙니다.
+- 로컬 시험: `IPICK_MANAGED_ALLOW_INSECURE=1` 이고 주소 호스트가 루프백(127.0.0.1·localhost·::1)일 때만 http 를 허용합니다. 운영 서버에서는 켜지 마세요.

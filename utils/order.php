@@ -3,21 +3,27 @@
  * iPick Bridge - 미체결 주문 취소 엔드포인트
  *
  * data/auto_secret.php 의 token 으로 인증된 요청에 한해, 지금 미체결 목록에 있는
- * 주문 하나를 업비트에서 취소한다. 피클 미니앱이 크레딧을 거치지 않고 바로 취소한다.
+ * 주문 하나를 업비트에서 취소한다(또는 전부 취소한다). 피클 미니앱이 크레딧을 거치지
+ * 않고 바로 취소한다.
  *
  * 안전 원칙
  *   - 취소만 한다. 주문 생성·정정은 넣지 않는다.
- *   - 요청이 가리킨 주문이 현재 미체결 목록에 있을 때만 취소한다(임의 uuid 차단).
+ *   - 단건 취소는 요청이 가리킨 주문이 현재 미체결 목록에 있을 때만 취소한다(임의 uuid 차단).
  *     목록에 없으면 거래소를 건드리지 않고 404 로 거절한다.
+ *   - cancel_all 은 서버가 방금 받은 미체결 목록만 취소한다(클라이언트가 대상을 정하지 않는다).
+ *     일부가 실패해도 나머지는 계속 취소하고 성공·실패를 함께 보고한다.
  *   - 같은 주문은 짧은 기록(data/order_cancel_log.json)으로 한 번만 취소한다.
  *   - 토큰·패스프레이즈·거래소 키·내부 예외 메시지는 응답과 로그에 남기지 않는다.
  *     실패는 오류 이름만 짧게 돌려준다.
- *   - 주문당 취소 요청은 초당 상한(data/order_rate.json)으로 막는다.
+ *   - 요청은 초당 상한(data/order_rate.json)으로 막는다.
  *
  * 요청: POST /utils/order.php?token=<토큰>   (또는 헤더 X-Feed-Token)
- *   JSON: {"uuid":"..."} 또는 {"identifier":"..."}
- *   form: uuid=... / identifier=...
+ *   JSON: {"uuid":"..."} 또는 {"identifier":"..."}      (action 없으면 단건 취소)
+ *         {"action":"cancel_all"}                           (미체결 전부 취소)
+ *   form: uuid=... / identifier=... / action=cancel_all
  * 응답: HTTP 200 + {"success":true,"canceled":{uuid,market,side,price,volume,identifier}}
+ *       cancel_all: {"success":true,"action":"cancel_all","canceled":[...],"canceledCount":N,
+ *                    "failed":[...],"failedCount":N,"checkedAt":"..."}
  *       거절도 HTTP 200 본문에 success:false, error, httpStatus(400·401·404·405·409·429·503)로 담는다.
  *       (공유 호스팅이 4xx 본문을 HTML 로 바꾸는 것을 피하려고 api.php 와 같은 방식을 쓴다.)
  */
@@ -239,11 +245,12 @@ if (!function_exists('order_rate_allow')) {
 }
 
 if (!function_exists('order_read_input')) {
-    /** POST 본문(JSON 또는 form)에서 uuid·identifier 를 읽는다. */
+    /** POST 본문(JSON 또는 form)에서 uuid·identifier·action 을 읽는다. */
     function order_read_input()
     {
         $uuid = '';
         $identifier = '';
+        $action = 'cancel';
         $raw = file_get_contents('php://input');
         $data = null;
         if (is_string($raw) && trim($raw) !== '') {
@@ -264,8 +271,12 @@ if (!function_exists('order_read_input')) {
         if (is_array($data)) {
             $uuid = trim((string) ($data['uuid'] ?? ''));
             $identifier = trim((string) ($data['identifier'] ?? ''));
+            $rawAction = strtolower(trim((string) ($data['action'] ?? '')));
+            if ($rawAction !== '') {
+                $action = $rawAction;
+            }
         }
-        return [$uuid, $identifier];
+        return [$uuid, $identifier, $action];
     }
 }
 
@@ -283,6 +294,93 @@ if (!function_exists('order_view')) {
             'volume' => isset($volume) ? (string) $volume : null,
             'identifier' => isset($order['identifier']) ? (string) $order['identifier'] : null,
         ];
+    }
+}
+
+if (!function_exists('order_cancel_all')) {
+    /**
+     * 지금 미체결 목록의 주문을 차례로 취소한다. 일부가 실패해도 나머지를 계속 시도하고
+     * 성공·실패를 함께 돌려준다. 미체결이 0건이면 거절하지 않고 0건 성공으로 답한다.
+     * 키·토큰·내부 예외 메시지는 담지 않는다.
+     */
+    function order_cancel_all($client, $rows)
+    {
+        $canceled = [];
+        $failed = [];
+        $checkedAt = order_iso();
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $uuid = (string) ($row['uuid'] ?? '');
+            if ($uuid === '') {
+                $failed[] = [
+                    'uuid' => '',
+                    'market' => (string) ($row['market'] ?? ''),
+                    'side' => (string) ($row['side'] ?? ''),
+                    'identifier' => isset($row['identifier']) ? (string) $row['identifier'] : null,
+                    'result' => 'failed',
+                    'error' => 'order_uuid_missing',
+                    'detail' => 'uuid 없음',
+                ];
+                continue;
+            }
+
+            $res = $client->cancelOrder($uuid);
+            $status = is_array($res) ? (int) ($res['status'] ?? 0) : 0;
+            if ($status !== 200) {
+                $name = order_error_name($res);
+                $failed[] = [
+                    'uuid' => $uuid,
+                    'market' => (string) ($row['market'] ?? ''),
+                    'side' => (string) ($row['side'] ?? ''),
+                    'identifier' => isset($row['identifier']) ? (string) $row['identifier'] : null,
+                    'result' => 'failed',
+                    'error' => 'cancel_failed',
+                    'detail' => $status . ($name !== '' ? ' ' . $name : ''),
+                ];
+                continue;
+            }
+
+            // 응답에 없는 값은 미체결 목록의 행에서 가져온다.
+            $item = order_view($row);
+            if (isset($res['data']) && is_array($res['data'])) {
+                $extra = order_view($res['data']);
+                foreach (['uuid', 'market', 'side', 'price', 'volume', 'identifier'] as $key) {
+                    if ($extra[$key] !== null && $extra[$key] !== '') {
+                        $item[$key] = $extra[$key];
+                    }
+                }
+            }
+            if ($item['uuid'] === '') {
+                $item['uuid'] = $uuid;
+            }
+            if (($item['volume'] === null || $item['volume'] === '') && isset($row['volume'])) {
+                $item['volume'] = (string) $row['volume'];
+            }
+            $item['result'] = 'canceled';
+            if (!empty($res['alreadyCancelled'])) {
+                $item['alreadyCanceled'] = true;
+            }
+            $canceled[] = $item;
+        }
+
+        $payload = [
+            'success' => count($failed) === 0,
+            'action' => 'cancel_all',
+            'canceled' => $canceled,
+            'canceledCount' => count($canceled),
+            'failed' => $failed,
+            'failedCount' => count($failed),
+            'checkedAt' => $checkedAt,
+        ];
+        if (count($failed) > 0) {
+            $payload['error'] = 'cancel_partial';
+            $payload['message'] = count($canceled) . '건 취소, ' . count($failed) . '건 실패했습니다. 남은 주문은 미체결 목록에서 확인해 주세요.';
+        } elseif (!$canceled) {
+            $payload['message'] = '취소할 미체결 주문이 없습니다.';
+        }
+        order_respond(200, $payload);
     }
 }
 
@@ -319,23 +417,32 @@ if (!function_exists('order_main')) {
             order_respond(405, [
                 'success' => false,
                 'error' => 'method_not_allowed',
-                'message' => 'POST 로 uuid 또는 identifier 를 보내 주세요.',
+                'message' => 'POST 로 uuid·identifier 또는 {"action":"cancel_all"} 를 보내 주세요.',
             ]);
         }
 
-        list($uuid, $identifier) = order_read_input();
-        if ($uuid === '' && $identifier === '') {
+        list($uuid, $identifier, $action) = order_read_input();
+        if ($action !== 'cancel' && $action !== 'cancel_all') {
             order_respond(400, [
                 'success' => false,
                 'error' => 'invalid_request',
-                'message' => 'uuid 또는 identifier 가 필요합니다.',
+                'message' => 'action 은 cancel 또는 cancel_all 이어야 합니다.',
             ]);
         }
-        if ($uuid !== '' && !preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $uuid)) {
-            order_respond(400, ['success' => false, 'error' => 'invalid_request', 'message' => 'uuid 형식이 올바르지 않습니다.']);
-        }
-        if ($identifier !== '' && !preg_match('/^[A-Za-z0-9._-]{1,64}$/', $identifier)) {
-            order_respond(400, ['success' => false, 'error' => 'invalid_request', 'message' => 'identifier 형식이 올바르지 않습니다.']);
+        if ($action === 'cancel') {
+            if ($uuid === '' && $identifier === '') {
+                order_respond(400, [
+                    'success' => false,
+                    'error' => 'invalid_request',
+                    'message' => 'uuid 또는 identifier 가 필요합니다.',
+                ]);
+            }
+            if ($uuid !== '' && !preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $uuid)) {
+                order_respond(400, ['success' => false, 'error' => 'invalid_request', 'message' => 'uuid 형식이 올바르지 않습니다.']);
+            }
+            if ($identifier !== '' && !preg_match('/^[A-Za-z0-9._-]{1,64}$/', $identifier)) {
+                order_respond(400, ['success' => false, 'error' => 'invalid_request', 'message' => 'identifier 형식이 올바르지 않습니다.']);
+            }
         }
 
         // --- 4. 초당 상한 -----------------------------------------------------
@@ -372,6 +479,11 @@ if (!function_exists('order_main')) {
                 'error' => 'orders_query_failed',
                 'detail' => $status . ($name !== '' ? ' ' . $name : ''),
             ]);
+        }
+
+        // --- 6-b. 미체결 전부 취소 --------------------------------------------
+        if ($action === 'cancel_all') {
+            order_cancel_all($client, $open['data']);
         }
 
         $order = order_find_open($open['data'], $uuid, $identifier);

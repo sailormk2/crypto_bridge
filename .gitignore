@@ -31,3 +31,7 @@ __pycache__/
 # 미니앱 주문 취소(utils/order.php) 기록과 초당 상한
 data/order_cancel_log.json
 data/order_rate.json
+
+# 크립토아이봇 관리 주문 대행(utils/managed.php) 상태
+data/managed_rate.json
+data/managed_log.json
