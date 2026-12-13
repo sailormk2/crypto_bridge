@@ -280,6 +280,18 @@ unset($walletKeys);
 $showWallet = isset($_GET['wallet']) && $isLoggedIn;
 if (isset($_GET['wallet']) && !$isLoggedIn) $showSettings = true;
 
+// 읽기 전용 피드 주소(미니앱 자동 갱신용). 로그인한 대시보드에서만 보여 준다.
+$feedUrlDash = null;
+$feedSecretPathDash = __DIR__ . '/data/auto_secret.php';
+if (is_file($feedSecretPathDash)) {
+    $feedSecretDash = include $feedSecretPathDash;
+    $feedTokenDash = is_array($feedSecretDash) ? trim((string) ($feedSecretDash['token'] ?? '')) : '';
+    if ($feedTokenDash !== '') {
+        $feedBaseDash = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/dashboard.php')), '/');
+        $feedUrlDash = 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . $feedBaseDash . '/utils/feed.php?token=' . $feedTokenDash;
+    }
+}
+
 $previewPublic = $isLoggedIn && isset($_GET['preview']) && $_GET['preview'] === 'public';
 $applyPrivacy = !$isLoggedIn || $previewPublic;
 
@@ -881,6 +893,18 @@ function renderLogoSvg($suffix = 'main')
                 <div class="wallet-auth" id="wallet-unlock" <?php echo $walletUnlocked ? 'hidden' : ''; ?>>
                     <div><strong>지갑 잔고 조회</strong><p>기존 로그인 세션이거나 로그인 암호와 복호화 암호가 다르면 로그인 중 한 번 입력해 주세요.</p></div>
                     <form id="wallet-form" autocomplete="off"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>"><input type="hidden" name="wallet_balance" value="1"><label class="wallet-sr-only" for="wallet-passphrase">복호화 암호</label><input id="wallet-passphrase" name="wallet_passphrase" type="password" autocomplete="off" placeholder="복호화 암호" required><button type="submit" class="btn-primary">잔고 조회</button></form>
+                </div>
+                <div style="margin:1rem 0 1.2rem;padding:1rem 1.1rem;border:1px solid var(--border);border-radius:12px;background:var(--card-head);">
+                    <strong style="font-size:.92rem;">미니앱 자동 갱신 주소</strong>
+                    <?php if ($feedUrlDash !== null): ?>
+                        <p style="margin:.35rem 0 .6rem;color:var(--muted);font-size:.82rem;">이 주소를 아는 사람은 잔고를 볼 수 있으니 공유하지 마세요.</p>
+                        <div style="display:flex;gap:.5rem;align-items:stretch;">
+                            <input id="feed-url-field" type="text" readonly value="<?php echo htmlspecialchars($feedUrlDash, ENT_QUOTES, 'UTF-8'); ?>" style="flex:1;min-width:0;padding:.55rem .7rem;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:.8rem;">
+                            <button type="button" class="btn-primary" style="width:auto;padding:.55rem .9rem;font-size:.85rem;" onclick="var f=document.getElementById('feed-url-field');f.select();if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(f.value);this.textContent='복사됨';}">복사</button>
+                        </div>
+                    <?php else: ?>
+                        <p style="margin:.35rem 0 0;color:var(--muted);font-size:.82rem;">아직 만들어지지 않았습니다. utils/feed_setup.php 를 열어 복호화 암호를 한 번 넣으면 자동으로 만들어집니다.</p>
+                    <?php endif; ?>
                 </div>
                 <p id="wallet-status" role="status" aria-live="polite" class="wallet-status"><?php echo $walletUnlocked ? '지갑을 불러오는 중입니다.' : '복호화 암호를 입력하면 보유 자산을 확인할 수 있습니다.'; ?></p>
                 <div id="wallet-content" hidden>
