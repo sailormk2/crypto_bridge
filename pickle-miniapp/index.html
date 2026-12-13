@@ -228,7 +228,7 @@
       <span class="ver" id="ver" hidden><i></i><span id="verText"></span></span>
     </div>
     <div class="status"><i class="dot" id="dot"></i><span id="statusText">—</span>
-      <a class="refresh" href="prompt:크립토아이봇 피클에서 잔고를 지금 기준으로 새로 고쳐 줘.">갱신</a></div>
+      <a class="refresh" href="" onclick="location.reload(); return false;">갱신</a></div>
   </div>
 
   <section class="quotes" id="quotes"></section>
@@ -446,7 +446,7 @@
     if (!snap || !snap.success) {
       dot.className = 'dot';
       statusText.textContent = '기록 없음';
-      document.getElementById('updated').textContent = '위 갱신을 눌러 지금 잔고를 불러와요';
+      document.getElementById('updated').textContent = '피클에서 잔고 스냅샷을 갱신해 주세요';
       return;
     }
     dot.className = 'dot ok';
@@ -590,7 +590,7 @@
     var q = (keyword || '').trim().toUpperCase();
     mlist.innerHTML = '';
     if (!markets.length) {
-      mlist.innerHTML = '<p class="empty">종목 목록을 아직 못 받았어요. 갱신을 눌러 주세요.</p>';
+      mlist.innerHTML = '<p class="empty">종목 목록을 아직 못 받았어요. 피클에서 데이터를 갱신해 주세요.</p>';
       return;
     }
     if (!q) return;
