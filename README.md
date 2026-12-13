@@ -11,7 +11,7 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 ## 조건 주문 관리
 
-조건 주문, 유효시간과 익절·손절은 크립토아이봇이 관리하도록 이전 중입니다. 브릿지는 인증된 요청의 거래소 중계를 담당합니다. 기존 `utils/auto_tick.php`의 직접 실행은 중단되며 기존 예약·규칙 파일은 보존됩니다. **크립토아이봇 이관 기능은 아직 완성되지 않았으므로 기존 예약은 자동 처리되지 않습니다.**
+크립토아이봇 관리 주문 API는 지정가 주문의 유효시간을 지원합니다. 브릿지는 인증된 요청과 취소를 중계하고 만료 감시는 크립토아이봇이 수행합니다. 서버와 브릿지에 해당 기능이 배포되어 있어야 하며 실제 운영 연동은 확인되지 않았습니다. 가격 도달 대기와 익절·손절은 아직 지원하지 않습니다. 기존 `utils/auto_tick.php`의 직접 실행은 중단되며 기존 예약·규칙 파일은 보존되지만 자동 처리되지 않습니다.
 
 ## 빠른 설치
 1. 이 리포지토리를 웹 서버의 공개 경로(예: `/var/www/html/ipick_bridge`)에 배치합니다.
@@ -94,10 +94,11 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 - 주소: `https://<도메인>/<설치경로>/utils/managed.php?token=<64자리 토큰>`
 - 요청: `POST` JSON `{"action":"create"|"status","requestId":"...","order":{...}}`
-  - `{"action":"create","requestId":"ord-20261214-1","order":{"symbol":"KRW-BTC","side":"buy","type":"limit","price":100000000,"quantity":0.0001}}`
+  - `{"action":"create","requestId":"ord-20261214-1","order":{"symbol":"KRW-BTC","side":"buy","type":"limit","price":100000000,"quantity":0.0001,"validMin":240}}`
   - `{"action":"status","requestId":"ord-20261214-1"}`
-  - `requestId` 는 1~100자의 영문·숫자·`. _ : -` 이고 요청마다 고유해야 합니다(같은 요청의 재전송·상태 조회는 같은 ID).
-  - `order` 안의 필드(symbol·side·type·price·quantity·amount)는 브릿지가 해석하지 않고 그대로 전달합니다. 유효시간·가격 조건·익절·손절 관리는 여전히 크립토아이봇 몫입니다.
+  - `requestId`는 1~80자의 영문·숫자·밑줄·하이픈이며 요청마다 고유해야 합니다(같은 요청의 재전송·상태 조회는 같은 ID).
+  - 지정가 주문의 `validMin`은 분 단위 정수 1~10080이며, 0 또는 생략 시 유효시간을 설정하지 않습니다. 시장가 주문에는 양수 유효시간을 넣을 수 없습니다.
+  - 크립토아이봇이 약 30초마다 만료를 확인하고 미체결 잔량을 취소합니다. 장애나 부하로 지연될 수 있으며 감시 서비스가 중단되면 유효시간 주문 접수를 거절합니다. 브릿지 일반 주문에는 적용되지 않습니다.
 - 인증은 두 겹입니다. ① 미니앱→브릿지는 피드 토큰. ② 브릿지→크립토아이봇은 `data/config.php` 의 `bridgeApiKey` 로 `X-Bridge-Key-Id`(sha256 앞 16자)·`X-Bridge-Timestamp`(초)·`X-Bridge-Nonce`(32자 hex)·`X-Bridge-Signature`(HMAC-SHA256, `timestamp.nonce.rawBody`)를 만들어 붙입니다. 키가 `v2:` 로 시작하면 `data/auto_secret.php` 의 `passphrase` 로 AES-GCM 복호화하고, 평문으로 저장된 구형 설정도 그대로 씁니다.
 - `telegramId` 는 클라이언트가 보내지 않습니다. 브릿지가 `data/config.php` 의 값을 넣습니다. 본문에 `telegramId`·`passphrase`·`apiKey`(중첩 포함)나 객체 안의 `action` 이 오면 `400 invalid_request` 로 거절합니다.
 - 보낼 주소는 `IPICK_MANAGED_ORDER_URL` 환경변수 → `data/config.php` 의 `managedOrderUrl` → 기본 `https://ai.ibotcrypto.shop/api/pickle-orders` 순서입니다. HTTPS 가 아니면 보내지 않고, 리디렉션은 따라가지 않으며, 연결 5초·전체 15초에서 끊습니다. 응답은 64KB까지만 읽습니다.
