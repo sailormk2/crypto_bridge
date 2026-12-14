@@ -374,7 +374,7 @@ if (!function_exists('managed_forward')) {
      * 크립토아이봇으로 한 번만 보낸다(재시도 없음).
      * 돌려주는 값: body, status, errno, failed. 키·본문은 로그로 내보내지 않는다.
      */
-    function managed_forward($endpoint, $apiKey, $body)
+    function managed_forward($endpoint, $apiKey, $body, $timeout = 15, $connectTimeout = 5)
     {
         $timestamp = (string) time();
         $nonce = bin2hex(random_bytes(16));
@@ -388,8 +388,8 @@ if (!function_exists('managed_forward')) {
             // 리디렉션을 따라가면 서명된 주문 요청이 다른 서버로 갈 수 있다.
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => $connectTimeout,
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => 'iPickBridge-Managed/1',
@@ -579,7 +579,10 @@ if (!function_exists('managed_main')) {
         }
 
         // --- 8. 전달 ----------------------------------------------------------
-        $res = managed_forward($endpoint, $apiKey, $body);
+        // 감시 등록은 서버가 잔고·시세를 확인하느라 조회보다 오래 걸린다.
+        $res = $action === 'monitor_register'
+            ? managed_forward($endpoint, $apiKey, $body, 45, 10)
+            : managed_forward($endpoint, $apiKey, $body);
         if ($res['failed']) {
             $detail = managed_transport_detail($res['errno']);
             managed_audit($root, [
