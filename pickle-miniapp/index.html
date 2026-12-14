@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>크립토아이봇 · 피클</title>
+<title>내 크립토 자산</title>
 <style>
   :root{
     --bg:#0b0f17; --card:#121926; --line:#1f2a3b; --text:#e9eefb; --muted:#7f8ea8;
@@ -43,7 +43,10 @@
   .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
   .dot.ok{background:#2fbf71;box-shadow:0 0 0 4px rgba(47,191,113,.14)}
   .refresh{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;
-    padding:5px 11px;font-size:12px}
+    padding:5px 11px;font-size:12px;background:none;font-family:inherit;line-height:1.45;
+    cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .refresh:active{background:rgba(255,255,255,.06)}
+  .refresh[disabled]{opacity:.6;cursor:default}
 
   .quotes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
   .quotes .q{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:9px 10px;min-width:0;
@@ -78,7 +81,7 @@
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .card h2.fold .chev{margin-left:auto;font-size:11px;color:var(--muted);transition:transform .18s}
   .card.folded h2.fold .chev{transform:rotate(-90deg)}
-  .card.folded ul,.card.folded .cancelAll{display:none}
+  .card.folded ul,.card.folded .cancelAll,.card.folded .cancelAllAsk{display:none}
 
   ul{list-style:none;margin:0;padding:0}
   li{display:flex;align-items:center;justify-content:space-between;gap:12px;
@@ -124,13 +127,25 @@
   .menuBox button svg, .menuBox a.menuItem svg{width:13px;height:13px;flex:0 0 auto;color:var(--accent)}
   .menuBox .cancel{justify-content:center;color:var(--muted);margin-top:3px;border-top:1px solid var(--line);
     border-radius:0 0 9px 9px;font-weight:600}
+  .menuBox button[hidden]{display:none}
+  .menuBox #menuOrderCancel{color:var(--buy);font-weight:600}
+  .menuBox #menuOrderCancel svg{color:currentColor}
+  .menuAsk{padding:2px 4px 8px;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .menuAsk[hidden]{display:none}
+  .menuAsk .askText{font-size:12.5px;padding:0 6px 8px;word-break:keep-all}
+  .menuAsk .yn{display:flex;gap:6px}
+  .menuAsk .yn button{flex:1;justify-content:center;padding:8px 0;border-radius:9px;font-size:12.5px;font-weight:700}
+  .menuAsk .yn .no{color:var(--muted);border:1px solid var(--line)}
+  .menuAsk .yn .yes{color:var(--buy);border:1px solid rgba(255,77,95,.45);background:rgba(255,77,95,.16)}
+  .menuAsk .yn button[disabled]{opacity:.55;cursor:default}
 
   .sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
     background:rgba(6,9,14,.62)}
   .sheet[hidden]{display:none}
   .sheetBox{width:100%;max-width:560px;background:var(--card);border:1px solid var(--line);
     border-radius:22px 22px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 18px);
-    box-shadow:0 -14px 40px rgba(0,0,0,.35);animation:sheetUp .2s ease-out}
+    box-shadow:0 -14px 40px rgba(0,0,0,.35);animation:sheetUp .2s ease-out;
+    max-height:92vh;overflow-y:auto;overscroll-behavior:contain}
   @keyframes sheetUp{from{transform:translateY(12px);opacity:.4}to{transform:none;opacity:1}}
   @media (min-width:760px){.sheet{align-items:center;padding:0 16px}
     .sheetBox{border-radius:22px;padding-bottom:18px}}
@@ -188,10 +203,52 @@
   .barfoot{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:8px}
   .cta{display:block;text-align:center;text-decoration:none;background:var(--accent);
     color:#0b0f17;font-weight:800;font-size:14.5px;padding:14px;border-radius:13px}
+  .cta.ai{margin-top:10px;display:flex;align-items:center;justify-content:center;gap:7px}
+  .cta.ai[hidden]{display:none}
+  .cta.ai svg{width:15px;height:15px;flex:0 0 auto}
+  .recv{display:inline-flex;align-items:center;gap:7px;margin-top:12px;text-decoration:none;
+    border:1px solid var(--line);border-radius:11px;padding:9px 12px;font-size:12.5px;
+    font-weight:700;color:var(--accent);background:rgba(255,148,60,.10)}
+  .recv:active{background:rgba(255,148,60,.2)}
+  .recv svg{width:14px;height:14px;flex:0 0 auto}
+  .recv[hidden]{display:none}
   .hint{font-size:11.5px;color:var(--muted);margin:8px 2px 4px;line-height:1.45}
-  .cancelAll{display:block;text-align:center;text-decoration:none;margin-top:10px;padding:10px;
-    border:1px solid rgba(255,110,110,.45);border-radius:11px;color:#ff8a8a;font-size:13px;font-weight:700}
+  .cancelAll{display:block;width:100%;text-align:center;text-decoration:none;margin-top:10px;padding:10px;
+    border:1px solid rgba(255,110,110,.45);border-radius:11px;color:#ff8a8a;font-size:13px;font-weight:700;
+    background:transparent;font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
   .cancelAll[hidden]{display:none}
+  .cancelAll:active{background:rgba(255,110,110,.10)}
+  .cancelAll[disabled]{opacity:.55;cursor:default}
+  .cancelAllAsk{margin-top:10px;padding:12px;border:1px solid rgba(255,110,110,.45);border-radius:12px;
+    background:rgba(255,77,95,.08)}
+  .cancelAllAsk[hidden]{display:none}
+  .cancelAllAsk .askText{font-size:13px;text-align:center;line-height:1.45;word-break:keep-all}
+  .cancelAllAsk .askSub{font-size:11.5px;color:var(--muted);text-align:center;margin-top:3px;line-height:1.45;
+    word-break:keep-all}
+  .cancelAllAsk .yn{display:flex;gap:7px;margin-top:10px}
+  .cancelAllAsk .yn button{flex:1;font:inherit;font-size:12.5px;font-weight:700;padding:9px 0;border-radius:10px;
+    cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .cancelAllAsk .yn .yes{border:1px solid rgba(255,77,95,.45);background:rgba(255,77,95,.16);color:var(--buy)}
+  .cancelAllAsk .yn .no{border:1px solid var(--line);background:transparent;color:var(--muted)}
+  .cancelAllAsk .yn button[disabled]{opacity:.55;cursor:default}
+  .ordx{width:28px;height:28px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+    padding:0;margin-left:2px;border:1px solid var(--line);border-radius:9px;background:transparent;
+    color:var(--muted);cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .ordx svg{width:11px;height:11px;pointer-events:none}
+  .ordx:active{color:var(--buy);border-color:rgba(255,77,95,.4)}
+  li.confirm{padding:12px 0}
+  li.confirm .yn{display:flex;gap:7px;flex:0 0 auto}
+  li.confirm .yn button{font:inherit;font-size:12.5px;font-weight:700;padding:8px 12px;border-radius:10px;
+    cursor:pointer;-webkit-tap-highlight-color:transparent}
+  li.confirm .yn .yes{border:1px solid rgba(255,77,95,.45);background:rgba(255,77,95,.14);color:var(--buy)}
+  li.confirm .yn .no{border:1px solid var(--line);background:transparent;color:var(--muted)}
+  li.confirm .yn button[disabled]{opacity:.55}
+  .snack{position:fixed;left:50%;transform:translateX(-50%);z-index:80;
+    bottom:calc(env(safe-area-inset-bottom) + 20px);width:max-content;max-width:calc(100vw - 40px);
+    padding:11px 16px;border-radius:13px;background:var(--card);border:1px solid var(--line);
+    color:var(--text);font-size:13px;text-align:center;box-shadow:var(--shadow);
+    word-break:keep-all;overflow-wrap:anywhere}
+  .snack[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -228,7 +285,7 @@
       <span class="ver" id="ver" hidden><i></i><span id="verText"></span></span>
     </div>
     <div class="status"><i class="dot" id="dot"></i><span id="statusText">—</span>
-      <button type="button" class="refresh" id="refreshBtn" style="background:none;cursor:pointer;font:inherit">갱신</button></div>
+      <button type="button" class="refresh" id="refreshBtn">갱신</button></div>
   </div>
 
   <section class="quotes" id="quotes"></section>
@@ -241,6 +298,11 @@
       <div><div class="k">주문 가능</div><div class="v" id="krw">—</div></div>
       <div><div class="k">코인 평가</div><div class="v" id="coinTotal">—</div></div>
     </div>
+    <a class="recv" href="prompt:크립토 자산 새로고침해줘">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.7 2.4v3.3h-3.3"/></svg>
+      보유·미체결 새로 받기(크레딧 사용)
+    </a>
+    <p class="hint">수량·평단·미체결은 화면을 열 때마다 자동으로 받아요. 가격은 공개 시세로 다시 계산해요. 위 버튼은 피클 크레딧을 써서 직접 새로 받을 때만 쓰면 돼요.</p>
   </section>
 
   <section class="card" id="coinsCard">
@@ -256,12 +318,13 @@
   <section class="card" id="ordersCard">
     <h2 class="fold" data-fold="orders">미체결 주문 <em id="orderCount"></em><span class="chev">▾</span></h2>
     <ul id="orders"><li class="empty">—</li></ul>
-    <button type="button" class="cancelAll" id="cancelAll" hidden style="width:100%;background:none;cursor:pointer;font:inherit">미체결 주문 전부 취소</button>
-    <div id="cancelConfirm" hidden style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;text-align:center">
-      <div style="font-size:13px;margin-bottom:8px">미체결 주문을 전부 취소할까요?</div>
-      <div style="display:flex;gap:8px;justify-content:center">
-        <button type="button" id="cancelNo" style="flex:1;padding:8px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--fg);font:inherit;cursor:pointer">아니오</button>
-        <button type="button" id="cancelYes" style="flex:1;padding:8px;border:none;border-radius:8px;background:var(--down,#e5484d);color:#fff;font:inherit;font-weight:600;cursor:pointer">전부 취소</button>
+    <button type="button" class="cancelAll" id="cancelAll" hidden>미체결 주문 전부 취소</button>
+    <div class="cancelAllAsk" id="cancelAllAsk" hidden role="dialog" aria-live="polite" aria-label="미체결 주문 전부 취소 확인">
+      <div class="askText" id="cancelAllText">미체결 주문을 전부 취소할까요?</div>
+      <div class="askSub">지금 미체결된 주문을 모두 취소해요. 되돌릴 수 없어요.</div>
+      <div class="yn">
+        <button type="button" class="no" id="cancelAllNo">그만</button>
+        <button type="button" class="yes" id="cancelAllYes">전부 취소</button>
       </div>
     </div>
   </section>
@@ -308,17 +371,20 @@
   </section>
 </main>
 
+<div class="snack" id="snack" role="status" aria-live="polite" hidden></div>
+
 <div class="menu" id="coinMenu" hidden>
   <div class="menuBox" role="dialog" aria-modal="true" aria-label="보유 자산 메뉴">
     <div class="menuHead"><b id="menuName">—</b><span id="menuSym"></span></div>
-    <button id="menuOrderCancel" type="button" hidden style="color:var(--down,#e5484d)">
+    <button id="menuOrderCancel" type="button" hidden>
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></svg>
       주문 취소
     </button>
-    <div id="menuOrderCancelConfirm" hidden style="padding:8px 10px;border-bottom:1px solid var(--line)">
-      <div style="display:flex;gap:6px">
-        <button id="menuOrderCancelNo" type="button" style="flex:1;justify-content:center;padding:6px;border:1px solid var(--line);border-radius:8px;font-size:12px">아니오</button>
-        <button id="menuOrderCancelYes" type="button" style="flex:1;justify-content:center;padding:6px;border:none;border-radius:8px;background:var(--down,#e5484d);color:#fff;font-size:12px;font-weight:600">취소 확인</button>
+    <div class="menuAsk" id="menuOrderCancelConfirm" hidden role="group" aria-label="주문 취소 확인">
+      <div class="askText">이 주문을 취소할까요?</div>
+      <div class="yn">
+        <button type="button" class="no" id="menuOrderCancelNo">그만</button>
+        <button type="button" class="yes" id="menuOrderCancelYes">취소 확인</button>
       </div>
     </div>
     <button id="menuChart" type="button">
@@ -354,6 +420,22 @@
       <svg id="chSvg" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
     <div class="chFoot"><span id="chFrom"></span><span id="chTo"></span><button id="chLatest" hidden>최근</button></div>
+    <a class="cta ai" id="chAnalBtc" href="prompt:KRW-BTC 비트코인 AI 분석해줘" hidden>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 9.6 5.4 13.5 5.9 10.6 8.5 11.4 12.4 8 10.5 4.6 12.4 5.4 8.5 2.5 5.9 6.4 5.4Z"/></svg>
+      AI 분석하기
+    </a>
+    <a class="cta ai" id="chAnalEth" href="prompt:KRW-ETH 이더리움 AI 분석해줘" hidden>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 9.6 5.4 13.5 5.9 10.6 8.5 11.4 12.4 8 10.5 4.6 12.4 5.4 8.5 2.5 5.9 6.4 5.4Z"/></svg>
+      AI 분석하기
+    </a>
+    <a class="cta ai" id="chAnalXrp" href="prompt:KRW-XRP 리플 AI 분석해줘" hidden>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 9.6 5.4 13.5 5.9 10.6 8.5 11.4 12.4 8 10.5 4.6 12.4 5.4 8.5 2.5 5.9 6.4 5.4Z"/></svg>
+      AI 분석하기
+    </a>
+    <a class="cta ai" id="chAnalAny" href="prompt:내 크립토 자산에서 열어 둔 종목이야. 업비트에서 캔들 직접 받아서 매수·매도 시기를 짚어 줘." hidden>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 9.6 5.4 13.5 5.9 10.6 8.5 11.4 12.4 8 10.5 4.6 12.4 5.4 8.5 2.5 5.9 6.4 5.4Z"/></svg>
+      AI 분석하기
+    </a>
   </div>
 </div>
 
@@ -361,6 +443,10 @@
 (function () {
   var dot = document.getElementById('dot');
   var statusText = document.getElementById('statusText');
+  // 방금 취소한 주문 uuid. 피드가 아직 취소를 반영하지 않는 동안 목록에서 숨긴다.
+  var canceledAt = {};
+  // '미체결 주문 전부 취소' 확인 창 상태. render 의 4초 자동 갱신이 건드리지 않게 여기서 들고 있는다.
+  var cancelAllState = { open: false, busy: false, count: 0 };
 
   function money(v) {
     var n = Number(v || 0);
@@ -406,8 +492,15 @@
     return '취소까지 ' + (h ? h + '시간 ' : '') + (m % 60) + '분';
   }
 
-  function read(key) {    try { var raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
-    catch (e) { return null; }
+  function read(key) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return null;
+      var v = JSON.parse(raw);
+      // 저장값이 문자열로 한 번 더 감싸여 있어도 읽는다 (snap 등)
+      if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e2) {} }
+      return v;
+    } catch (e) { return null; }
   }
 
   // 총 평가금액 위의 바로가기 카드 3개 (비트코인·이더리움·리플)
@@ -458,6 +551,16 @@
   var lastSnap = null;
   var closedShown = 10;
   var moreTimer = null;
+  // 마지막으로 그린 스냅샷을 먼저 쓴다. 4초 자동 갱신이 저장값을 다시 읽어
+  // (저장이 실패했거나 저장값이 비었·깨졌을 때) 화면을 되돌리는 문제를 막는다.
+  // fresh=true 는 다른 화면·피클이 방금 저장한 값을 먼저 보는 경우(storage 이벤트).
+  function currentSnap(fresh) {
+    if (fresh) {
+      var s = read('snap');
+      if (s && s.success) return s;
+    }
+    return lastSnap || read('snap');
+  }
   function render(snap) {
     if (!snap || !snap.success) {
       dot.className = 'dot';
@@ -526,41 +629,66 @@
       dustList.appendChild(li);
     });
 
-    var orders = snap.orders || [];
+    var orders = (snap.orders || []).filter(function (o) { return !orderCanceled(o); });
+    var ol = document.getElementById('orders');
+    // 취소 확인 중에는 목록을 다시 그리지 않는다(4초 자동 갱신이 확인 창을 지우지 않게).
+    var asking = ol.querySelector('li.confirm');
     document.getElementById('orderCount').textContent = orders.length ? orders.length + '건' : '';
     if (sessionStorage.getItem('fold_orders') === null) {
       document.getElementById('ordersCard').classList.toggle('folded', !orders.length);
     }
-    var ol = document.getElementById('orders');
-    ol.innerHTML = '';
-    if (!orders.length) ol.appendChild(row('<span class="empty">미체결 주문 없음</span>'));
     var cancelAll = document.getElementById('cancelAll');
-    if (cancelAll) cancelAll.hidden = !orders.length;
-    orders.forEach(function (o) {
-      var hasGap = o.gap !== null && o.gap !== undefined && !!o.current;
-      var cls = hasGap && o.gap >= 0 ? 'up' : 'down';
-      var sign = hasGap && o.gap >= 0 ? '+' : '';
-      var left = o.reserved && o.reserved.cancel_at ? leftText(o.reserved.cancel_at) : '';
-      var sym = (o.market || '').replace('KRW-', '');
-      var li = row(
-        '<div><div class="mkt">' + (o.name || sym) +
-        ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span>' +
-        (o.reserved ? ' <span class="tag res">예약</span>' : '') + '</div>' +
-        '<div class="sub">' + won(o.price) + '원 · ' + num(o.volume) + '</div>' +
-        (left ? '<div class="sub res">' + (o.reserved.label || '예약 매수') + ' · ' + left + '</div>' : '') +
-        '</div>' +
-        '<div class="amt">' + money(Number(o.price) * Number(o.volume)) +
-        (hasGap ?
-          '<div class="sub ' + cls + '">' + sign + money(o.gain) + '원 (' + sign + o.gap.toFixed(1) + '%)</div>'
-          : '') +
-        '</div>'
-      );
-      li.className = 'pick';
-      bindPress(li, { currency: sym, name: o.name || sym, price: o.current || Number(o.price), pnl: o.gap, orderUuid: o.uuid }, function () {
-        pickMarket(o.market, sym);
+    // 전부 취소 확인 중·요청 중에는 버튼을 다시 띄우지 않고, 단건 확인 창이 열려 있을 때도 숨긴다
+    // (4초 자동 렌더가 확인 창을 덮지 않게).
+    if (cancelAll) cancelAll.hidden = cancelAllState.open || cancelAllState.busy || !orders.length || !!asking;
+    if (cancelAllState.open && !cancelAllState.busy && orders.length) {
+      var askText = document.getElementById('cancelAllText');
+      if (askText) askText.textContent = '미체결 주문 ' + orders.length + '건을 전부 취소할까요?';
+    }
+    if (!asking) {
+      ol.innerHTML = '';
+      if (!orders.length) ol.appendChild(row('<span class="empty">미체결 주문 없음</span>'));
+      orders.forEach(function (o) {
+        var hasGap = o.gap !== null && o.gap !== undefined && !!o.current;
+        var cls = hasGap && o.gap >= 0 ? 'up' : 'down';
+        var sign = hasGap && o.gap >= 0 ? '+' : '';
+        var left = o.reserved && o.reserved.cancel_at ? leftText(o.reserved.cancel_at) : '';
+        var sym = String(o.market || '').replace('KRW-', '');
+        var li = row(
+          '<div><div class="mkt">' + (o.name || sym) +
+          ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span>' +
+          (o.reserved ? ' <span class="tag res">예약</span>' : '') + '</div>' +
+          '<div class="sub">' + won(o.price) + '원 · ' + num(o.volume) + '</div>' +
+          (left ? '<div class="sub res">' + (o.reserved.label || '예약 매수') + ' · ' + left + '</div>' : '') +
+          '</div>' +
+          '<div class="amt">' + money(Number(o.price) * Number(o.volume)) +
+          (hasGap ?
+            '<div class="sub ' + cls + '">' + sign + money(o.gain) + '원 (' + sign + o.gap.toFixed(1) + '%)</div>'
+            : '') +
+          '</div>'
+        );
+        // 행을 길게 누르면 코인 메뉴에서도 이 주문을 취소할 수 있다(옆의 X 버튼은 그대로 동작).
+        li.className = 'pick';
+        bindPress(li, {
+          market: o.market, currency: sym, name: o.name || sym,
+          price: o.current || Number(o.price), pnl: o.gap, orderUuid: o.uuid
+        }, function () {
+          pickMarket(o.market, sym);
+        });
+        var x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'ordx';
+        x.setAttribute('aria-label', '이 주문 취소');
+        x.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.4 2.4 9.6 9.6M9.6 2.4 2.4 9.6"/></svg>';
+        x.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          askCancel(li, o);
+        });
+        li.appendChild(x);
+        ol.appendChild(li);
       });
-      ol.appendChild(li);
-    });
+    }
 
     var closed = snap.closed || [];
     lastSnap = snap;
@@ -583,7 +711,479 @@
     }
   }
 
+  renderQuotes();
   render(read('snap'));
+
+  // --- 계좌 자동 갱신 (브릿지 읽기 전용 피드 · 크레딧 없음) ---
+  // 열 때와 다시 보일 때 api/account 를 받아 저장된 snap 대신 그 값으로 그린다.
+  // 실패하거나 15초 안에 응답이 없으면 지금처럼 저장된 snap 으로 그린다.
+  var ACCOUNT_MS = 15000;
+  var accountAt = 0;
+  var accountPending = false;
+  var accountJob = null;
+
+  function fetchJSON(url, ms, opts) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(new Error('timeout'));
+      }, ms);
+      fetch(url, opts).then(function (r) { return r.json(); }).then(function (d) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(d);
+      }).catch(function (e) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
+  function kstStamp(iso) {
+    var t = Date.parse(iso);
+    if (!t) return '';
+    var d = new Date(t);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  // 피드 응답을 화면이 쓰는 snap 모양으로 바꾼다. 평가·손익은 공개 시세로 계산한다.
+  function accountToSnap(acc, prices, prev) {
+    var nameBy = {};
+    (Array.isArray(markets) ? markets : []).forEach(function (m) {
+      if (m && m.market) nameBy[m.market] = m.name || '';
+    });
+    function priceOf(market) {
+      var t = prices[market];
+      return t && isFinite(Number(t.price)) ? Number(t.price) : null;
+    }
+    var coins = (acc.coins || []).map(function (c) {
+      var currency = c.currency || String(c.market || '').replace(/^[A-Z0-9]+-/, '');
+      var amount = Number(c.balance || 0) + Number(c.locked || 0);
+      var avg = Number(c.avg_buy_price || 0);
+      var price = priceOf('KRW-' + currency);
+      var listed = price !== null;
+      var value = listed ? price * amount : 0;
+      return {
+        currency: currency,
+        name: nameBy['KRW-' + currency] || currency,
+        amount: amount,
+        avg: avg,
+        price: price,
+        value: Math.round(value),
+        pnl: listed && avg > 0 ? Math.round((price / avg - 1) * 10000) / 100 : 0,
+        pnl_amount: listed ? Math.round(value - amount * avg) : 0,
+        listed: listed
+      };
+    }).filter(function (c) { return c.amount > 0; }).sort(function (a, b) { return b.value - a.value; });
+    var coinTotal = 0;
+    coins.forEach(function (c) { coinTotal += c.value; });
+    var krw = Number(acc.krw || 0) || 0;
+
+    var orders = (acc.orders || []).filter(function (o) { return !orderCanceled(o); }).map(function (o) {
+      var cur = priceOf(o.market);
+      var price = Number(o.price) || 0;
+      if (!price && cur) price = cur;
+      var volume = Number(o.remaining_volume || o.volume || 0);
+      // 기존 스냅샷과 같은 방향: 주문가가 현재가보다 높으면 +, 낮으면 -
+      var gap = cur && price ? Math.round((price / cur - 1) * 1000) / 10 : null;
+      return {
+        market: o.market,
+        name: nameBy[o.market] || String(o.market || '').replace(/^[A-Z0-9]+-/, ''),
+        side: o.side,
+        ord_type: o.ord_type,
+        uuid: o.uuid,
+        price: price,
+        volume: volume,
+        current: cur,
+        gap: gap,
+        gain: gap === null ? 0 : Math.round((price - cur) * volume),
+        state: o.state,
+        reserved: null
+      };
+    });
+
+    var snap = {
+      success: true,
+      source: 'bridge-feed',
+      sent_at: acc.sent_at || '',
+      checked_at: kstStamp(acc.sent_at) || prev.checked_at || '',
+      krw: krw,
+      coin_total: coinTotal,
+      total: krw + coinTotal,
+      coins: coins,
+      orders: orders,
+      closed: prev.closed || []
+    };
+    if (prev.bridge_version) snap.bridge_version = prev.bridge_version;
+    if (prev.charts) snap.charts = prev.charts;
+    return snap;
+  }
+
+  function applySnap(snap) {
+    try { localStorage.setItem('snap', JSON.stringify(snap)); } catch (e) {}
+    render(snap);
+  }
+
+  // 시세 응답들을 하나의 가격표로 합친다. res 는 [{ markets: [마켓…], d: 응답 또는 null }].
+  //  - 한 묶음이 실패해도 성공한 묶음·종목의 시세는 그대로 쓴다(예전에는 하나만 실패해도 전체를 버렸다).
+  //  - 응답은 왔는데 그 종목이 없으면 상장폐지 → 가격 없음 → 화면은 listed:false 로 그린다.
+  //  - 요청 자체가 실패한 종목만 이전 스냅샷 가격을 그대로 써서 상장폐지로 잘못 표시되지 않게 한다.
+  //  - 응답이 하나도 없으면 ok:false (화면은 저장된 스냅샷을 그대로 둔다).
+  function mergePrices(res, prev) {
+    var prices = {}, answered = 0, before = {};
+    ((prev && prev.coins) || []).forEach(function (c) {
+      if (c && c.currency && isFinite(Number(c.price))) before['KRW-' + c.currency] = Number(c.price);
+    });
+    res.forEach(function (r) {
+      var d = r && r.d;
+      var good = !!(d && d.success !== false && Array.isArray(d.tickers));
+      (d && d.tickers || []).forEach(function (t) {
+        if (t && t.market) prices[t.market] = t;
+      });
+      // 응답에 그 종목이 없으면(d.missing) 가격을 두지 않는다 → 화면은 listed:false(상장폐지)로 그린다.
+      if (good) { answered++; return; }
+      ((r && r.markets) || []).forEach(function (m) {
+        if (!prices[m] && before[m] !== undefined) prices[m] = { market: m, price: before[m] };
+      });
+    });
+    return { prices: prices, ok: res.length === 0 || answered > 0 };
+  }
+
+  function refreshAccount(force) {
+    if (accountJob) return accountJob;
+    if (!force && accountAt && Date.now() - accountAt < 10000) return Promise.resolve(false);
+    accountPending = true;
+    var prev = lastSnap || read('snap') || {};
+    accountJob = fetchJSON('api/account', ACCOUNT_MS)
+      .then(function (acc) {
+        if (!acc || !acc.success) throw new Error('account');
+        // 평가할 시세가 필요한 시장: 보유 종목 + 미체결 종목
+        var want = {};
+        (acc.coins || []).forEach(function (c) {
+          var unit = c.unit_currency || 'KRW';
+          var cur = c.currency || String(c.market || '').replace(/^[A-Z0-9]+-/, '');
+          if (cur && unit === 'KRW') want['KRW-' + cur] = true;
+        });
+        (acc.orders || []).forEach(function (o) {
+          if (o.market && String(o.market).indexOf('KRW-') === 0) want[o.market] = true;
+        });
+        var mkts = Object.keys(want);
+        // 마켓 목록에 없는 종목(PDA 같은 상장폐지)은 미리 뺀다. 목록이 아직 없으면 그냥 요청하고
+        // 실패한 묶음은 아래에서 종목별로 다시 시도한다.
+        var known = {};
+        (Array.isArray(markets) ? markets : []).forEach(function (m) { if (m && m.market) known[m.market] = true; });
+        if (Object.keys(known).length) {
+          mkts = mkts.filter(function (m) { return !!known[m]; });
+        }
+        var groups = [];
+        for (var i = 0; i < mkts.length; i += 5) groups.push(mkts.slice(i, i + 5));
+        // 5개씩 한 요청으로 받고, 실패한 묶음만 그 묶음의 종목별로 다시 시도한다.
+        return Promise.all(groups.map(function (g) {
+          return fetchJSON('api/tickers?markets=' + encodeURIComponent(g.join(',')), ACCOUNT_MS)
+            .catch(function () { return null; })
+            .then(function (d) {
+              if (d && d.success !== false && Array.isArray(d.tickers)) return [{ markets: g, d: d }];
+              return Promise.all(g.map(function (m) {
+                return fetchJSON('api/tickers?markets=' + encodeURIComponent(m), ACCOUNT_MS)
+                  .catch(function () { return null; });
+              })).then(function (each) {
+                return each.map(function (x, j) { return { markets: [g[j]], d: x }; });
+              });
+            });
+        })).then(function (parts) {
+          var flat = [];
+          (parts || []).forEach(function (p) { (p || []).forEach(function (r) { flat.push(r); }); });
+          var merged = mergePrices(flat, prev);
+          if (!merged.ok) throw new Error('tickers');
+          return { acc: acc, prices: merged.prices, prev: prev };
+        });
+      })
+      .then(function (x) {
+        if (Array.isArray(markets) && markets.length) return x;
+        // 종목 한글명 표가 없으면 이 기회에 받아 둔다(하루 캐시).
+        return fetchJSON('api/markets', ACCOUNT_MS).then(function (d) {
+          if (d && d.success && (d.markets || []).length) {
+            markets = d.markets;
+            drawList(msearch.value);
+          }
+          return x;
+        }).catch(function () { return x; });
+      })
+      .then(function (x) {
+        accountAt = Date.now();
+        applySnap(accountToSnap(x.acc, x.prices, x.prev));
+        return true;
+      })
+      .catch(function () { /* 실패하면 저장된 snap 그대로 둔다 */ return false; })
+      .then(function (ok) { accountPending = false; accountJob = null; return ok; });
+    return accountJob;
+  }
+
+  refreshAccount();
+
+  // '갱신' — 페이지를 통째로 다시 읽지 않고, 브릿지 읽기 전용 피드로 지금 값을 다시 받는다(피클 크레딧 없음).
+  var refreshBtn = document.getElementById('refreshBtn');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      if (refreshBtn.disabled) return;
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = '갱신 중';
+      accountAt = 0;
+      refreshAccount(true).then(function (ok) {
+        if (ok) {
+          quoteAt = 0;
+          renderQuotes();
+        }
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = '갱신';
+        snack(ok ? '지금 값을 다시 받았어요' : '지금은 새로 받지 못했어요. 잠시 뒤 다시 시도해 주세요');
+      });
+    });
+  }
+
+  // 화면을 열어 둔 동안에는 1분마다 읽기 전용 피드로 조용히 다시 받는다(피클 크레딧 없음).
+  setInterval(function () {
+    if (document.visibilityState !== 'visible') return;
+    refreshAccount();
+  }, 60000);
+
+  // --- 미체결 주문 취소 (행의 X → 페이지 안 확인 → api/cancel → 브릿지 utils/order.php) ---
+  function orderCanceled(o) {
+    var id = o && o.uuid;
+    if (!id || !canceledAt[id]) return false;
+    if (Date.now() - canceledAt[id] > 5 * 60000) { delete canceledAt[id]; return false; }
+    return true;
+  }
+
+  function snack(text) {
+    var el = document.getElementById('snack');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    if (snack.timer) clearTimeout(snack.timer);
+    snack.timer = setTimeout(function () { el.hidden = true; }, 2600);
+  }
+
+  function cancelReason(code) {
+    if (code === 'order_not_open') return '이미 체결됐거나 취소된 주문이에요';
+    if (code === 'already_canceled') return '방금 취소를 요청한 주문이에요';
+    if (code === 'too_many_requests') return '잠깐 뒤에 다시 시도해 주세요';
+    if (code === 'cancel_failed') return '거래소가 취소를 받지 못했어요';
+    return '지금은 취소할 수 없어요';
+  }
+
+  function postJSON(url, body, ms) {
+    return fetchJSON(url, ms, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+  }
+
+  function askCancel(li, o) {
+    if (!li.classList || li.classList.contains('confirm')) return;
+    li.classList.add('confirm');
+    // 단건 확인 창이 열리면 전부 취소 버튼은 바로 숨긴다(두 확인 창이 겹치지 않게).
+    var allBtn = document.getElementById('cancelAll');
+    if (allBtn) allBtn.hidden = true;
+    li.innerHTML =
+      '<div><div class="mkt">' + (o.name || String(o.market || '').replace(/^[A-Z0-9]+-/, '')) +
+      ' <span class="tag ' + o.side + '">' + sideLabel(o.side) + '</span></div>' +
+      '<div class="sub">이 주문을 취소할까요?</div>' +
+      '<div class="sub">' + won(o.price) + '원 · ' + num(o.volume) + '</div></div>' +
+      '<div class="yn"><button type="button" class="no">그만</button><button type="button" class="yes">취소</button></div>';
+    li.querySelector('.no').addEventListener('click', function (ev) {
+      ev.preventDefault();
+      clearConfirm();
+      render(currentSnap());
+    });
+    li.querySelector('.yes').addEventListener('click', function (ev) {
+      ev.preventDefault();
+      submitCancel(li, o);
+    });
+  }
+
+  // 확인 창을 닫는다. render 의 재그리기 가드에 걸리지 않게 먼저 확인 상태를 지운다.
+  function clearConfirm() {
+    var old = document.querySelector('#orders li.confirm');
+    if (old) {
+      old.classList.remove('confirm');
+      old.innerHTML = '';
+    }
+  }
+
+  function submitCancel(li, o) {
+    var yes = li.querySelector('.yes');
+    if (!yes || yes.disabled) return;
+    yes.disabled = true;
+    yes.textContent = '취소 중';
+    var no = li.querySelector('.no');
+    if (no) no.disabled = true;
+    postJSON('api/cancel', { uuid: o.uuid }, 12000)
+      .then(function (d) {
+        if (d && d.success) {
+          if (o.uuid) canceledAt[o.uuid] = Date.now();
+          clearConfirm();
+          dropOrder(o.uuid);
+          snack('주문을 취소했어요');
+          return;
+        }
+        clearConfirm();
+        render(currentSnap());
+        snack(cancelReason(d && d.error));
+      })
+      .catch(function () {
+        clearConfirm();
+        render(currentSnap());
+        snack('지금은 취소할 수 없어요');
+      });
+  }
+
+  function dropOrder(uuid) {
+    var snap = currentSnap();
+    if (snap && Array.isArray(snap.orders) && uuid) {
+      snap.orders = snap.orders.filter(function (o) { return o.uuid !== uuid; });
+      try { localStorage.setItem('snap', JSON.stringify(snap)); } catch (e) {}
+    }
+    render(currentSnap());
+  }
+
+  // --- 미체결 주문 전부 취소 (버튼 → 페이지 안 확인 → api/cancel_all → 브릿지 utils/order.php) ---
+  function openCancelAll() {
+    if (cancelAllState.busy) return;
+    var snap = currentSnap() || {};
+    var n = (snap.orders || []).filter(function (o) { return !orderCanceled(o); }).length;
+    if (!n) { snack('취소할 미체결 주문이 없어요'); return; }
+    var box = document.getElementById('cancelAllAsk');
+    var yes = document.getElementById('cancelAllYes');
+    var no = document.getElementById('cancelAllNo');
+    var btn = document.getElementById('cancelAll');
+    if (!box || !yes || !no || !btn) return;
+    // 단건 확인 창이 열려 있으면 먼저 닫는다(두 확인 창이 겹치지 않게).
+    clearConfirm();
+    cancelAllState.open = true;
+    cancelAllState.busy = false;
+    cancelAllState.count = n;
+    document.getElementById('cancelAllText').textContent = '미체결 주문 ' + n + '건을 전부 취소할까요?';
+    yes.disabled = false;
+    yes.textContent = '전부 취소';
+    no.disabled = false;
+    no.textContent = '그만';
+    btn.disabled = false;
+    btn.textContent = '미체결 주문 전부 취소';
+    btn.hidden = true;
+    box.hidden = false;
+    render(currentSnap());
+  }
+
+  function closeCancelAll() {
+    cancelAllState.open = false;
+    cancelAllState.busy = false;
+    var box = document.getElementById('cancelAllAsk');
+    var btn = document.getElementById('cancelAll');
+    if (box) box.hidden = true;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '미체결 주문 전부 취소';
+    }
+    render(currentSnap());
+  }
+
+  function cancelAllReason(code) {
+    if (code === 'cancel_partial') return '일부 주문은 취소하지 못했어요';
+    if (code === 'orders_query_failed') return '미체결 목록을 받지 못했어요. 잠시 뒤 다시 시도해 주세요';
+    if (code === 'order_token_missing' || code === 'bridge_config_missing' ||
+        code === 'bridge_credentials_unavailable' || code === 'curl_unavailable') {
+      return '브릿지 설정을 확인해 주세요';
+    }
+    return cancelReason(code);
+  }
+
+  function dropOrders(uuids) {
+    var snap = currentSnap();
+    if (!snap || !Array.isArray(snap.orders) || !uuids.length) return;
+    snap.orders = snap.orders.filter(function (o) { return uuids.indexOf(o.uuid) < 0; });
+    try { localStorage.setItem('snap', JSON.stringify(snap)); } catch (e) {}
+  }
+
+  function submitCancelAll() {
+    if (cancelAllState.busy) return;
+    var box = document.getElementById('cancelAllAsk');
+    var yes = document.getElementById('cancelAllYes');
+    var no = document.getElementById('cancelAllNo');
+    var btn = document.getElementById('cancelAll');
+    if (!box || !yes) return;
+    cancelAllState.busy = true;
+    yes.disabled = true;
+    yes.textContent = '취소 중…';
+    if (no) no.disabled = true;
+    if (btn) { btn.disabled = true; btn.textContent = '취소하는 중…'; }
+    var askBox = document.getElementById('cancelAllText');
+    if (askBox) {
+      askBox.textContent = cancelAllState.count
+        ? '미체결 주문 ' + cancelAllState.count + '건을 취소하는 중…'
+        : '미체결 주문을 취소하는 중…';
+    }
+    postJSON('api/cancel_all', {}, 26000)
+      .then(function (d) {
+        var canceled = (d && Array.isArray(d.canceled)) ? d.canceled : [];
+        var uuids = [];
+        var now = Date.now();
+        canceled.forEach(function (c) {
+          if (c && c.uuid) { canceledAt[c.uuid] = now; uuids.push(c.uuid); }
+        });
+        var n = uuids.length;
+        if (!n && d && Number(d.canceledCount) > 0) n = Number(d.canceledCount);
+        var failedN = Number(d && d.failedCount);
+        if (!isFinite(failedN)) failedN = (d && d.failed && d.failed.length) || 0;
+        var code = d && d.error;
+        cancelAllState.open = false;
+        cancelAllState.busy = false;
+        box.hidden = true;
+        if (yes) yes.textContent = '전부 취소';
+        if (no) { no.disabled = false; no.textContent = '그만'; }
+        if (btn) { btn.disabled = false; btn.textContent = '미체결 주문 전부 취소'; }
+        dropOrders(uuids);
+        render(currentSnap());
+        if (d && d.success) {
+          snack(n ? '미체결 주문 ' + n + '건을 취소했어요' : '취소할 미체결 주문이 없어요');
+        } else if (code === 'cancel_partial') {
+          snack(n + '건 취소, ' + failedN + '건은 취소하지 못했어요');
+        } else {
+          snack(cancelAllReason(code));
+        }
+      })
+      .catch(function () {
+        cancelAllState.busy = false;
+        closeCancelAll();
+        snack('지금은 취소할 수 없어요');
+      });
+  }
+
+  var cancelAllBtn = document.getElementById('cancelAll');
+  if (cancelAllBtn) {
+    cancelAllBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      openCancelAll();
+    });
+  }
+  document.getElementById('cancelAllYes').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    submitCancelAll();
+  });
+  document.getElementById('cancelAllNo').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    if (cancelAllState.busy) return;
+    closeCancelAll();
+  });
+
   window.addEventListener('scroll', function () {
     if (moreTimer) clearTimeout(moreTimer);
     moreTimer = setTimeout(function () {
@@ -594,15 +1194,25 @@
       render(lastSnap);
     }, 220);
   }, { passive: true });
-  function currentSnap() { return lastSnap || read('snap'); }
-  window.addEventListener('storage', function () { render(currentSnap()); });
+  window.addEventListener('storage', function () { render(currentSnap(true)); });
   setInterval(function () { render(currentSnap()); }, 4000);
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') render(currentSnap());
+    if (document.visibilityState === 'visible') {
+      render(currentSnap());
+      refreshAccount();
+    }
   });
 
   // --- 종목 고르기 ---
   var markets = read('markets') || [];
+  if (!markets.length) {
+    // 저장값이 아직 없으면 백엔드가 가진 업비트 원화 마켓 목록을 쓴다
+    fetch('api/markets').then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.success || !(d.markets || []).length) return;
+      markets = d.markets;
+      drawList(msearch.value);
+    }).catch(function () {});
+  }
   var selected = { market: 'KRW-BTC', name: '비트코인' };
   var pickedName = document.getElementById('pickedName');
   var pickedKor = document.getElementById('pickedKor');
@@ -658,14 +1268,16 @@
   // --- 꾹 누르면 메뉴 ---
   var menuCoin = null;
   var menuSheet = document.getElementById('coinMenu');
-
   var menuOrderCancelBtn = document.getElementById('menuOrderCancel');
   var menuOrderCancelConfirm = document.getElementById('menuOrderCancelConfirm');
+  var menuOrderCancelYes = document.getElementById('menuOrderCancelYes');
+  var menuOrderCancelNo = document.getElementById('menuOrderCancelNo');
 
   function openMenu(c, name, sym, x, y) {
     menuCoin = c;
     document.getElementById('menuName').textContent = name || sym;
     document.getElementById('menuSym').textContent = 'KRW · ' + sym;
+    // 미체결 주문 행에서 열었을 때만 '주문 취소'를 보이고, 확인 창은 항상 닫힌 상태로 시작한다.
     if (menuOrderCancelBtn) menuOrderCancelBtn.hidden = !(c && c.orderUuid);
     if (menuOrderCancelConfirm) menuOrderCancelConfirm.hidden = true;
     menuSheet.hidden = false;
@@ -685,6 +1297,10 @@
     menuSheet.hidden = true;
     menuCoin = null;
     if (menuOrderCancelConfirm) menuOrderCancelConfirm.hidden = true;
+    if (menuOrderCancelYes) {
+      menuOrderCancelYes.disabled = false;
+      menuOrderCancelYes.textContent = '취소 확인';
+    }
   }
 
   function bindPress(li, c, onTap) {
@@ -696,6 +1312,9 @@
     }
     li.addEventListener('pointerdown', function (e) {
       if (e.button && e.button !== 0) return;
+      // 행 안의 버튼(X·확인)을 누를 때는 꾹 누르기로 보지 않는다.
+      if (e.target && e.target.closest && e.target.closest('button, a')) return;
+      if (li.classList.contains('confirm')) return;
       moved = false; sx = e.clientX; sy = e.clientY;
       li.classList.add('pressing');
       timer = setTimeout(function () {
@@ -716,50 +1335,61 @@
     li.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
-  if (menuOrderCancelBtn && menuOrderCancelConfirm) {
-    menuOrderCancelBtn.addEventListener('click', function () {
-      menuOrderCancelBtn.hidden = true;
-      menuOrderCancelConfirm.hidden = false;
-    });
-    document.getElementById('menuOrderCancelNo').addEventListener('click', function () {
-      menuOrderCancelConfirm.hidden = true;
-      menuOrderCancelBtn.hidden = !(menuCoin && menuCoin.orderUuid);
-    });
-    var menuOrderCancelYes = document.getElementById('menuOrderCancelYes');
-    menuOrderCancelYes.addEventListener('click', function () {
-      var uuid = menuCoin && menuCoin.orderUuid;
-      if (!uuid) return;
-      menuOrderCancelYes.disabled = true;
-      menuOrderCancelYes.textContent = '취소 중…';
-      fetch('api/cancel', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uuid: uuid })
-      })
-        .then(function (r) { return r.json(); })
-        .then(function () {
-          closeMenu();
-          fetchSnap(true);
-        })
-        .catch(function () {
-          closeMenu();
-        })
-        .finally(function () {
-          menuOrderCancelYes.disabled = false;
-          menuOrderCancelYes.textContent = '취소 확인';
-        });
-    });
-  }
   document.getElementById('menuChart').addEventListener('click', function () {
     var c = menuCoin;
     closeMenu();
-    if (c) openChart('KRW-' + c.currency, c.name || c.currency, c.currency);
+    if (c) openChart(c.market || ('KRW-' + c.currency), c.name || c.currency, c.currency);
   });
   document.getElementById('menuOrder').addEventListener('click', function () {
     var c = menuCoin;
     closeMenu();
-    if (c) pickMarket('KRW-' + c.currency, c.currency);
+    if (c) pickMarket(c.market || ('KRW-' + c.currency), c.currency);
   });
+
+  // --- 미체결 주문을 꾹 누르면 열리는 '주문 취소' (메뉴 → 취소 확인 → api/cancel) ---
+  // 행의 X 버튼과 같은 취소 요청을 보낸다. 확인 단계에서 바로 보내지 않는다.
+  if (menuOrderCancelBtn && menuOrderCancelConfirm && menuOrderCancelYes && menuOrderCancelNo) {
+    menuOrderCancelBtn.addEventListener('click', function () {
+      menuOrderCancelBtn.hidden = true;
+      menuOrderCancelConfirm.hidden = false;
+    });
+    menuOrderCancelNo.addEventListener('click', function () {
+      menuOrderCancelConfirm.hidden = true;
+      menuOrderCancelBtn.hidden = !(menuCoin && menuCoin.orderUuid);
+    });
+    menuOrderCancelYes.addEventListener('click', function () {
+      var c = menuCoin;
+      var uuid = c && c.orderUuid;
+      if (!uuid || menuOrderCancelYes.disabled) return;
+      menuOrderCancelYes.disabled = true;
+      menuOrderCancelYes.textContent = '취소 중…';
+      menuOrderCancelNo.disabled = true;
+      postJSON('api/cancel', { uuid: uuid }, 12000)
+        .then(function (d) {
+          if (d && d.success) {
+            canceledAt[uuid] = Date.now();
+            closeMenu();
+            dropOrder(uuid);
+            snack('주문을 취소했어요');
+            return;
+          }
+          // 취소되지 않았으면 메뉴를 열어 둔 채 이유만 알린다(다시 시도할 수 있게).
+          menuOrderCancelConfirm.hidden = true;
+          menuOrderCancelBtn.hidden = false;
+          snack(cancelReason(d && d.error));
+        })
+        .catch(function () {
+          menuOrderCancelConfirm.hidden = true;
+          menuOrderCancelBtn.hidden = false;
+          snack('지금은 취소할 수 없어요');
+        })
+        .then(function () {
+          menuOrderCancelYes.disabled = false;
+          menuOrderCancelYes.textContent = '취소 확인';
+          menuOrderCancelNo.disabled = false;
+        });
+    });
+  }
   // 카드 접기 (보유 자산 기본 펼침, 소액 자산 기본 접힘)
   ['coins', 'dust', 'orders', 'closed'].forEach(function (key) {
     var card = document.getElementById(
@@ -782,7 +1412,7 @@
     if (!c) return;
     try {
       localStorage.setItem('anal', JSON.stringify({
-        market: 'KRW-' + c.currency, name: c.name || c.currency,
+        market: c.market || ('KRW-' + c.currency), name: c.name || c.currency,
         price: c.price, pnl: c.pnl, at: Date.now()
       }));
     } catch (e) {}
@@ -792,21 +1422,52 @@
   window.addEventListener('scroll', function () { if (!menuSheet.hidden) closeMenu(); }, true);
 
   // --- 차트 보기 ---
-  var chState = { market: null, unit: '60', win: 40, off: 0 };
+  var chState = { market: null, name: '', unit: '60', win: 40, off: 0 };
 
   function openChart(market, name, sym) {
     chState.market = market;
+    chState.name = name || '';
     chState.off = 0;
     liveCharts[market] = liveCharts[market] || {};
     document.getElementById('chName').textContent = name || market;
     document.getElementById('chSym').textContent = 'KRW · ' + (sym || market.replace('KRW-', ''));
     document.getElementById('chartSheet').hidden = false;
+    updateAnal(market);
     drawChart();
   }
 
   function closeChart() {
     document.getElementById('chartSheet').hidden = true;
   }
+
+  // 차트 시트 아래 'AI 분석하기' — 종목마다 문구가 다른 prompt 링크를 하나만 보여 준다.
+  var ANAL_LINKS = { 'KRW-BTC': 'chAnalBtc', 'KRW-ETH': 'chAnalEth', 'KRW-XRP': 'chAnalXrp' };
+  var ANAL_IDS = ['chAnalBtc', 'chAnalEth', 'chAnalXrp', 'chAnalAny'];
+  function updateAnal(market) {
+    var mine = ANAL_LINKS[market] || 'chAnalAny';
+    ANAL_IDS.forEach(function (id) {
+      var a = document.getElementById(id);
+      if (a) a.hidden = id !== mine;
+    });
+  }
+  // 문구에 종목이 들어가지 않는 경우를 위해, 지금 열어 둔 종목을 저장값에 남긴다.
+  function saveAnal() {
+    var snap = read('snap') || {};
+    var coin = (snap.coins || []).filter(function (c) { return 'KRW-' + c.currency === chState.market; })[0];
+    try {
+      localStorage.setItem('anal', JSON.stringify({
+        market: chState.market,
+        name: (coin && coin.name) || chState.name || '',
+        price: coin ? coin.price : null,
+        pnl: coin ? coin.pnl : null,
+        at: Date.now()
+      }));
+    } catch (e) {}
+  }
+  ANAL_IDS.forEach(function (id) {
+    var a = document.getElementById(id);
+    if (a) a.addEventListener('click', saveAnal);
+  });
 
   var liveCharts = {};   // {market: {unit: rows}} — 브릿지에서 받아 온 실시간 캔들
   var pending = {};      // 중복 요청 방지
@@ -1111,90 +1772,6 @@
       }));
     } catch (e) {}
   });
-
-  var refreshBtn = document.getElementById('refreshBtn');
-  var snapBusy = false;
-  function fetchSnap(force) {
-    if (snapBusy) return;
-    snapBusy = true;
-    if (refreshBtn && force) refreshBtn.textContent = '갱신 중';
-    fetch('api/snap' + (force ? '?force=1' : ''))
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d && d.success) {
-          if ((!d.charts || !Object.keys(d.charts).length) && lastSnap && lastSnap.charts) {
-            d.charts = lastSnap.charts;
-          }
-          if ((!d.closed || !d.closed.length) && lastSnap && lastSnap.closed) {
-            d.closed = lastSnap.closed;
-          }
-          if (!d.bridge_version && lastSnap && lastSnap.bridge_version) {
-            d.bridge_version = lastSnap.bridge_version;
-          }
-          lastSnap = d;
-          try { localStorage.setItem('snap', JSON.stringify(d)); } catch (e) {}
-          render(d);
-        }
-      })
-      .catch(function () {})
-      .finally(function () {
-        snapBusy = false;
-        if (refreshBtn) refreshBtn.textContent = '갱신';
-      });
-  }
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', function () {
-      fetchSnap(true);
-      quoteAt = 0;
-      renderQuotes();
-    });
-  }
-  fetchSnap(false);
-  setInterval(function () {
-    fetchSnap(false);
-    renderQuotes();
-  }, 60000);
-
-  var cancelAllBtn = document.getElementById('cancelAll');
-  var cancelConfirm = document.getElementById('cancelConfirm');
-  var cancelNo = document.getElementById('cancelNo');
-  var cancelYes = document.getElementById('cancelYes');
-  if (cancelAllBtn && cancelConfirm) {
-    cancelAllBtn.addEventListener('click', function () {
-      cancelAllBtn.hidden = true;
-      cancelConfirm.hidden = false;
-    });
-    if (cancelNo) {
-      cancelNo.addEventListener('click', function () {
-        cancelConfirm.hidden = true;
-        cancelAllBtn.hidden = !(lastSnap && lastSnap.orders && lastSnap.orders.length);
-      });
-    }
-    if (cancelYes) {
-      cancelYes.addEventListener('click', function () {
-        cancelYes.disabled = true;
-        cancelYes.textContent = '취소 중…';
-        fetch('api/cancel', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ all: true })
-        })
-          .then(function (r) { return r.json(); })
-          .then(function () {
-            cancelConfirm.hidden = true;
-            fetchSnap(true);
-          })
-          .catch(function () {
-            cancelConfirm.hidden = true;
-            cancelAllBtn.hidden = false;
-          })
-          .finally(function () {
-            cancelYes.disabled = false;
-            cancelYes.textContent = '전부 취소';
-          });
-      });
-    }
-  }
 })();
 </script>
 </body>
