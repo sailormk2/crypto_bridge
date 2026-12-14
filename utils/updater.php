@@ -58,9 +58,12 @@ class BridgeUpdater
         try {
             $state = json_decode(stream_get_contents($fp), true) ?: [];
             if (time() < (int) ($state['nextCheck'] ?? 0)) return;
-            // 실행 중 프로세스가 중단되어도 짧은 간격으로 재시도하지 않는다.
+            // 페이지 이동 때문에 요청이 끊겨도 내려받기를 끝까지 진행한다.
+            @ignore_user_abort(true);
+            @set_time_limit(180);
+            // 프로세스가 중단되면 짧은 간격으로 재시도하지 않도록 잠정 시각만 잡아 둔다(5분).
             $notice = self::getValidNotice($state);
-            $state = ['lastAttempt' => time(), 'nextCheck' => time() + 3600, 'result' => 'checking', 'notice' => $notice];
+            $state = ['lastAttempt' => time(), 'nextCheck' => time() + 300, 'result' => 'checking', 'notice' => $notice];
             ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state)); fflush($fp);
             $check = self::checkLatestVersion();
             if (empty($check['success'])) {
@@ -69,7 +72,7 @@ class BridgeUpdater
             } elseif (!empty($check['hasUpdate'])) {
                 $state['notice'] = ['type' => 'available', 'version' => $check['latest']];
                 ftruncate($fp, 0); rewind($fp); fwrite($fp, json_encode($state, JSON_UNESCAPED_UNICODE)); fflush($fp);
-                $update = self::performUpdate();
+                $update = self::performUpdate(20);
                 $state['result'] = !empty($update['success']) ? 'updated' : 'error';
                 if (!empty($update['success'])) {
                     $state['version'] = $update['newVersion'];
@@ -88,9 +91,24 @@ class BridgeUpdater
             flock($fp, LOCK_UN); fclose($fp);
         }
     }
-    public static function performUpdate() {
-        $lock = @fopen(__DIR__ . '/../data/update.lock', 'c+');
-        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return ['success' => false, 'error' => '업데이트가 진행 중이거나 잠금 파일을 열 수 없습니다.'];
+    /**
+     * @param int $waitSeconds 잠금이 잡혀 있으면 이 시간(초)까지 기다렸다 다시 시도한다.
+     */
+    public static function performUpdate($waitSeconds = 0) {
+        $deadline = microtime(true) + max(0, (int) $waitSeconds);
+        $lock = null;
+        while (true) {
+            $handle = @fopen(__DIR__ . '/../data/update.lock', 'c+');
+            if ($handle && flock($handle, LOCK_EX | LOCK_NB)) { $lock = $handle; break; }
+            if ($handle) fclose($handle);
+            if (microtime(true) >= $deadline) {
+                return ['success' => false, 'error' => '다른 업데이트가 진행 중입니다. 1분 뒤 다시 시도해 주세요.', 'busy' => true];
+            }
+            usleep(250000);
+        }
+        // 내려받는 도중 브라우저가 끊겨도 파일 교체까지 마친다.
+        @ignore_user_abort(true);
+        @set_time_limit(0);
         $staged = []; $backups = []; $applied = [];
         try {
             $sha = self::resolveCommit();
