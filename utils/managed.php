@@ -1,8 +1,8 @@
 <?php
 /**
- * iPick Bridge - 크립토아이봇 관리 주문 API 대행 엔드포인트
+ * iPick Bridge - 크립토아이봇 관리 주문 및 수동자산 감시 API 대행 엔드포인트
  *
- * 피클 미니앱/에이전트가 크립토아이봇의 관리 주문 API(/api/pickle-orders)를 부르고 싶지만
+ * 피클 미니앱/에이전트가 크립토아이봇의 관리 주문·수동자산 감시 API를 부르고 싶지만
  * 작업 환경 IP 가 크립토아이봇 화이트리스트에 없어 직접 호출이 막힌다(403).
  * 이 엔드포인트는 그 요청을 브릿지 서버가 대신 보내고 결과만 돌려준다.
  *
@@ -17,8 +17,7 @@
  *   telegramId 는 클라이언트 값을 믿지 않고 서버 설정(data/config.php)의 값을 쓴다.
  *
  * 요청: POST /utils/managed.php?token=<토큰>   (또는 헤더 X-Feed-Token)
- *   JSON: {"action":"create","requestId":"...","order":{...}}
- *         {"action":"status","requestId":"..."}
+ *   JSON: {"action":"create|status|monitor_register|monitor_list|monitor_cancel", ...}
  *   예약 필드(telegramId · passphrase · apiKey 등)는 어떤 깊이에서든 오면 400 으로 거부한다.
  * 응답: HTTP 200 + {"success":true,"httpStatus":200,"action":"...","requestId":"...",
  *                  <크립토아이봇 응답의 안전한 필드>, "bridge":{...}}
@@ -26,8 +25,7 @@
  *       (공유 호스팅이 4xx 본문을 HTML 로 바꾸는 것을 피하려고 api.php 와 같은 방식을 쓴다).
  *
  * 안전 원칙
- *   - 주문 payload 를 해석·변형하지 않고 그대로 전달한다. 재시도하지 않는다(중복 주문 방지).
- *     결과가 불명확하면 클라이언트가 같은 requestId 로 status 를 먼저 조회해야 한다.
+ *   - 주문 요청은 재시도하지 않는다. 감시 등록 결과가 불명확하면 monitor_list 로 확인한다.
  *   - 보낼 주소는 설정값/상수뿐이다(클라이언트가 주소를 정할 수 없다). HTTPS 만 허용하고
  *     리디렉션을 따라가지 않는다.
  *   - IP 당 요청 상한(data/managed_rate.json)과 요청/응답 크기 제한이 있다.
@@ -43,6 +41,9 @@ require_once __DIR__ . '/bridge_core.php';
 
 if (!defined('IPICK_MANAGED_ORDER_URL_DEFAULT')) {
     define('IPICK_MANAGED_ORDER_URL_DEFAULT', 'https://ai.ibotcrypto.shop/api/pickle-orders');
+}
+if (!defined('IPICK_MANUAL_EXIT_URL_DEFAULT')) {
+    define('IPICK_MANUAL_EXIT_URL_DEFAULT', 'https://ai.ibotcrypto.shop/api/manual-asset-exit-bridge');
 }
 if (!defined('IPICK_MANAGED_MAX_BODY')) {
     define('IPICK_MANAGED_MAX_BODY', 16384);
@@ -145,19 +146,22 @@ if (!function_exists('managed_endpoint')) {
      * 보낼 관리 주문 API 주소. 환경변수 > data/config.php 의 managedOrderUrl > 기본 상수 순서.
      * 값을 지정했는데 형식이 틀리면 기본 주소로 몰래 되돌아가지 않고 빈 값(설정 오류)을 돌려준다.
      */
-    function managed_endpoint($config)
+    function managed_endpoint($config, $kind = 'order')
     {
         $override = '';
-        $env = getenv('IPICK_MANAGED_ORDER_URL');
+        $envName = $kind === 'manual_exit' ? 'IPICK_MANUAL_EXIT_URL' : 'IPICK_MANAGED_ORDER_URL';
+        $configName = $kind === 'manual_exit' ? 'managedMonitorUrl' : 'managedOrderUrl';
+        $default = $kind === 'manual_exit' ? IPICK_MANUAL_EXIT_URL_DEFAULT : IPICK_MANAGED_ORDER_URL_DEFAULT;
+        $env = getenv($envName);
         if (is_string($env) && trim($env) !== '') {
             $override = trim($env);
-        } elseif (is_array($config) && isset($config['managedOrderUrl']) && is_string($config['managedOrderUrl']) && trim($config['managedOrderUrl']) !== '') {
-            $override = trim($config['managedOrderUrl']);
+        } elseif (is_array($config) && isset($config[$configName]) && is_string($config[$configName]) && trim($config[$configName]) !== '') {
+            $override = trim($config[$configName]);
         }
         if ($override !== '') {
             return managed_check_endpoint($override);
         }
-        return managed_check_endpoint(IPICK_MANAGED_ORDER_URL_DEFAULT);
+        return managed_check_endpoint($default);
     }
 }
 
@@ -465,7 +469,7 @@ if (!function_exists('managed_main')) {
             managed_respond(405, [
                 'success' => false,
                 'error' => 'method_not_allowed',
-                'message' => 'POST 로 {"action":"create"|"status","requestId":"..."} 를 보내 주세요.',
+                'message' => 'POST 로 관리 주문 액션 또는 monitor_* 감시 액션을 보내 주세요.',
             ]);
         }
 
@@ -494,8 +498,10 @@ if (!function_exists('managed_main')) {
         }
 
         $action = is_string($input['action'] ?? null) ? strtolower(trim($input['action'])) : '';
-        if ($action !== 'create' && $action !== 'status') {
-            managed_invalid('action 은 create 또는 status 여야 합니다.');
+        $orderAction = $action === 'create' || $action === 'status';
+        $monitorAction = in_array($action, ['monitor_register', 'monitor_list', 'monitor_cancel'], true);
+        if (!$orderAction && !$monitorAction) {
+            managed_invalid('action 은 create/status 또는 monitor_register/monitor_list/monitor_cancel 이어야 합니다.');
         }
         $requestId = is_string($input['requestId'] ?? null) ? trim($input['requestId']) : '';
         if ($requestId === '' || !preg_match('/^[A-Za-z0-9._:\-]{1,100}$/', $requestId)) {
@@ -518,18 +524,33 @@ if (!function_exists('managed_main')) {
         if ($action === 'status' && isset($input['order']) && !is_array($input['order'])) {
             managed_invalid('order 는 JSON 객체여야 합니다.');
         }
+        if ($action === 'monitor_register') {
+            $allowed = ['action', 'requestId', 'symbol', 'takeProfitPercent', 'stopLossPercent', 'amountKrw', 'durationMinutes'];
+            if (array_diff(array_keys($input), $allowed) || !is_string($input['symbol'] ?? null) ||
+                !is_numeric($input['takeProfitPercent'] ?? null) || !is_numeric($input['amountKrw'] ?? null) ||
+                (isset($input['stopLossPercent']) && !is_numeric($input['stopLossPercent'])) ||
+                (isset($input['durationMinutes']) && !is_numeric($input['durationMinutes']))) {
+                managed_invalid('monitor_register 에는 symbol, takeProfitPercent, amountKrw와 선택적 stopLossPercent, durationMinutes만 보낼 수 있습니다.');
+            }
+        }
+        if ($action === 'monitor_list' && array_diff(array_keys($input), ['action', 'requestId'])) {
+            managed_invalid('monitor_list 에는 추가 필드를 보낼 수 없습니다.');
+        }
+        if ($action === 'monitor_cancel' && (array_diff(array_keys($input), ['action', 'requestId', 'ruleId']) || !is_string($input['ruleId'] ?? null))) {
+            managed_invalid('monitor_cancel 에는 ruleId가 필요합니다.');
+        }
 
         // --- 6. 설정·브릿지 자격증명 --------------------------------------------
         $config = bridge_load_config($root);
         if (!is_array($config)) {
             managed_respond(503, ['success' => false, 'error' => 'bridge_config_missing']);
         }
-        $endpoint = managed_endpoint($config);
+        $endpoint = managed_endpoint($config, $monitorAction ? 'manual_exit' : 'order');
         if ($endpoint === '') {
             managed_respond(503, [
                 'success' => false,
                 'error' => 'endpoint_invalid',
-                'message' => '관리 주문 API 주소가 HTTPS 주소가 아니거나 형식이 잘못되었습니다. IPICK_MANAGED_ORDER_URL 또는 data/config.php 의 managedOrderUrl 을 확인해 주세요.',
+                'message' => '관리 API 주소가 HTTPS 주소가 아니거나 형식이 잘못되었습니다. API 유형에 맞는 endpoint 설정을 확인해 주세요.',
             ]);
         }
         if (!function_exists('curl_init')) {
@@ -549,7 +570,7 @@ if (!function_exists('managed_main')) {
         // --- 7. 보낼 본문·서명 -------------------------------------------------
         // 텔레그램 ID 와 action 은 서버가 정한다. 클라이언트가 넣은 값은 위에서 이미 거부했다.
         $forward = $input;
-        $forward['action'] = $action;
+        $forward['action'] = $monitorAction ? str_replace('monitor_', '', $action) : $action;
         $forward['telegramId'] = $telegramId;
         $forward['requestId'] = $requestId;
         $body = json_encode($forward, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -572,7 +593,7 @@ if (!function_exists('managed_main')) {
                 'success' => false,
                 'error' => 'managed_unavailable',
                 'detail' => $detail,
-                'message' => '크립토아이봇에 요청을 보내지 못했습니다. 주문이 접수되었는지 알 수 없으니 같은 requestId 로 status 를 먼저 조회하세요.',
+                'message' => $monitorAction ? '크립토아이봇 응답이 불명확합니다. 등록을 반복하지 말고 monitor_list 로 현재 감시를 확인하세요.' : '크립토아이봇에 요청을 보내지 못했습니다. 주문이 접수되었는지 알 수 없으니 같은 requestId 로 status 를 먼저 조회하세요.',
                 'action' => $action,
                 'requestId' => $requestId,
             ]);
@@ -591,7 +612,7 @@ if (!function_exists('managed_main')) {
                 'success' => false,
                 'error' => 'managed_unavailable',
                 'detail' => strlen($res['body']) > IPICK_MANAGED_MAX_RESPONSE ? 'response_too_large' : 'response_invalid',
-                'message' => '크립토아이봇 응답을 읽지 못했습니다. 주문이 접수되었는지 알 수 없으니 같은 requestId 로 status 를 먼저 조회하세요.',
+                'message' => $monitorAction ? '크립토아이봇 응답이 불명확합니다. 등록을 반복하지 말고 monitor_list 로 현재 감시를 확인하세요.' : '크립토아이봇 응답을 읽지 못했습니다. 주문이 접수되었는지 알 수 없으니 같은 requestId 로 status 를 먼저 조회하세요.',
                 'action' => $action,
                 'requestId' => $requestId,
             ]);

@@ -13,7 +13,7 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 크립토아이봇 관리 주문 API는 지정가 주문의 유효시간을 지원합니다. 브릿지는 인증된 요청과 취소를 중계하고 만료 감시는 크립토아이봇이 수행합니다. 서버와 브릿지에 해당 기능이 배포되어 있어야 하며 실제 운영 연동은 확인되지 않았습니다. 기존 `utils/auto_tick.php`의 직접 실행은 중단되며 기존 예약·규칙 파일은 보존되지만 자동 처리되지 않습니다.
 
-수동 보유자산 감시는 크립토아이봇에서 입력과 판단 규칙을 준비하는 단계입니다. 감시 등록·조회 API와 실제 주문 연결은 아직 없으므로 브릿지에서 감시를 요청하거나 동작 여부를 조회할 수 없습니다.
+수동 보유자산 감시는 크립토아이봇 서버가 최대 24시간 가격을 감시하고, 조건 도달 시 수동 보유 잔고를 시장가 매도하는 기능입니다. `utils/managed.php`가 인증된 요청을 크립토아이봇으로 중계해 감시 등록·조회·취소를 제공합니다. 감시 등록은 자동 주문을 활성화하므로 종목, 익절·손절률, 매도 원화 금액을 확인한 뒤 사용해야 합니다. 전략 또는 자동스캘핑 관리 근거가 확인되면 주문을 차단합니다.
 
 ## 빠른 설치
 1. 이 리포지토리를 웹 서버의 공개 경로(예: `/var/www/html/ipick_bridge`)에 배치합니다.
@@ -103,10 +103,23 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
   - 크립토아이봇이 약 30초마다 만료를 확인하고 미체결 잔량을 취소합니다. 장애나 부하로 지연될 수 있으며 감시 서비스가 중단되면 유효시간 주문 접수를 거절합니다. 브릿지 일반 주문에는 적용되지 않습니다.
 - 인증은 두 겹입니다. ① 미니앱→브릿지는 피드 토큰. ② 브릿지→크립토아이봇은 `data/config.php` 의 `bridgeApiKey` 로 `X-Bridge-Key-Id`(sha256 앞 16자)·`X-Bridge-Timestamp`(초)·`X-Bridge-Nonce`(32자 hex)·`X-Bridge-Signature`(HMAC-SHA256, `timestamp.nonce.rawBody`)를 만들어 붙입니다. 키가 `v2:` 로 시작하면 `data/auto_secret.php` 의 `passphrase` 로 AES-GCM 복호화하고, 평문으로 저장된 구형 설정도 그대로 씁니다.
 - `telegramId` 는 클라이언트가 보내지 않습니다. 브릿지가 `data/config.php` 의 값을 넣습니다. 본문에 `telegramId`·`passphrase`·`apiKey`(중첩 포함)나 객체 안의 `action` 이 오면 `400 invalid_request` 로 거절합니다.
-- 보낼 주소는 `IPICK_MANAGED_ORDER_URL` 환경변수 → `data/config.php` 의 `managedOrderUrl` → 기본 `https://ai.ibotcrypto.shop/api/pickle-orders` 순서입니다. HTTPS 가 아니면 보내지 않고, 리디렉션은 따라가지 않으며, 연결 5초·전체 15초에서 끊습니다. 응답은 64KB까지만 읽습니다.
+- 주문 API 주소는 `IPICK_MANAGED_ORDER_URL` → `data/config.php`의 `managedOrderUrl` → 기본 `/api/pickle-orders` 순입니다. 감시 API는 별도로 `IPICK_MANUAL_EXIT_URL` → `data/config.php`의 `managedMonitorUrl` → 기본 `/api/manual-asset-exit-bridge`를 사용합니다. HTTPS가 아니면 보내지 않고, 리디렉션을 따라가지 않으며, 연결 5초·전체 15초에서 끊습니다. 응답은 64KB까지만 읽습니다.
 - 응답: 성공은 `{"success":true,"httpStatus":200,"action":"create","requestId":"...","bridge":{"forwarded_at":"..."}, ...크립토아이봇 응답 필드}`. 크립토아이봇이 거절하면 `{"success":false,"error":"managed_rejected","detail":"<상태> <오류 이름>","httpStatus":...,"requestId":"...","managed":{...}}`.
 - 오류 코드: `invalid_request`(400), `invalid_token`(401), `method_not_allowed`(405), `too_many_requests`(429), `bridge_config_missing`·`bridge_credentials_unavailable`·`endpoint_invalid`(503), `managed_unavailable`(502: 연결 실패·타임아웃·응답 판독 실패), `managed_rejected`(크립토아이봇 거절). 거절도 **HTTP 200 본문**으로 오고 실제 상태는 `httpStatus` 에 담깁니다. HTTPS 가 아니면 `403` 평문입니다.
 - **한 번만 보냅니다(자동 재시도 없음).** 타임아웃·`managed_unavailable` 처럼 결과가 불명확하면 새 주문을 만들지 말고 같은 `requestId` 로 `status` 를 먼저 조회하세요.
 - 키·토큰·패스프레이즈는 응답·로그·예외 메시지에 남기지 않습니다. IP 당 10초에 10건까지만 받고(`data/managed_rate.json`), 시각·action·requestId·결과만 `data/managed_log.json` 에 남기며 본문은 기록하지 않습니다(둘 다 `data/` 안, `.gitignore`).
 - **주의**: 이 주소를 아는 사람은 주문 생성(`create`)까지 요청할 수 있습니다. 링크를 공개하지 말고, 필요하면 피드와 함께 토큰을 교체하세요. 브릿지를 거친다고 주문 조건 검증이 생기는 것은 아닙니다.
 - 로컬 시험: `IPICK_MANAGED_ALLOW_INSECURE=1` 이고 주소 호스트가 루프백(127.0.0.1·localhost·::1)일 때만 http 를 허용합니다. 운영 서버에서는 켜지 마세요.
+
+### 수동 보유자산 손익 감시
+
+AI 에이전트는 사용자의 명시적 요청을 구조화한 뒤 아래 `monitor_*` 액션으로 감시를 관리할 수 있습니다. `utils/managed.php` 주소와 인증은 위 관리 주문 대행과 같습니다. 클라이언트는 `telegramId`, 거래소 키, 패스프레이즈, `autoExecute`를 보내지 않습니다. 브릿지가 설정의 사용자 ID를 넣고, 서버는 브릿지 HMAC·권한·수동 보유 여부를 확인합니다.
+
+- 등록: `{"action":"monitor_register","requestId":"mon-btc-001","symbol":"KRW-BTC","takeProfitPercent":2,"stopLossPercent":3,"amountKrw":20000,"durationMinutes":1440}`
+- 목록: `{"action":"monitor_list","requestId":"mon-list-001"}`
+- 취소: `{"action":"monitor_cancel","requestId":"mon-cancel-001","ruleId":"<등록 응답의 rule.id>"}`
+- `stopLossPercent`는 양수 절댓값(예: 3은 기준가 대비 -3%)이며 생략하면 손절 조건이 없습니다. `durationMinutes`는 1~1440 정수이며 생략하면 24시간입니다. 최소 매도 금액은 5,000원입니다.
+- 등록 응답은 감시 `rule`과 고유 `rule.id`를 돌려줍니다. 목록은 각 감시 상태와 마지막 확인 결과를 반환합니다. 취소는 본인 계정의 활성 감시만 가능합니다. 가격 조건에 도달하면 한 번만 매도 주문을 제출하고 감시는 종료됩니다.
+- 등록은 실제 시장가 매도를 허용합니다. 응답이 타임아웃되거나 불명확하면 등록 요청을 반복하지 말고 `monitor_list`로 기존 감시가 생겼는지 확인하세요. 푸시/앱 알림은 주문 접수 여부를 알리며 체결 완료를 뜻하지 않습니다.
+- 브릿지→크립토아이봇 주소는 `IPICK_MANUAL_EXIT_URL` → `data/config.php`의 `managedMonitorUrl` → 기본 `https://ai.ibotcrypto.shop/api/manual-asset-exit-bridge` 순서입니다. 주문 API 주소 설정과 분리되어 있습니다.
+- 에이전트는 사용자가 등록을 명시적으로 요청했을 때만 호출합니다. 감시 등록 전에 종목·금액·익절·손절 조건을 확인하고, 모호하거나 필수 값이 빠지면 질문합니다. 전략/스캘핑 자산은 서버가 차단하며, 그 밖에도 실전 수동 잔고와 매도 가능 수량을 서버가 재확인합니다.
