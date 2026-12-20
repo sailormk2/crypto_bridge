@@ -48,6 +48,8 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 
 대시보드 방문 시 백그라운드에서 새 버전을 확인하고 자동 설치합니다. 정상 확인 후 6시간, 실패 후 1시간 동안 재시도를 제한합니다. 방문자가 없거나 브라우저에서 JavaScript가 꺼져 있으면 실행되지 않습니다. 최초 자동화 버전 설치는 기존 대시보드 업데이트 버튼 또는 수동 파일 교체가 필요합니다. 업데이트 결과는 `data/auto_update_state.json`에서 확인할 수 있습니다. 설치 후 `index.php` 삭제는 선택 사항입니다.
 
+> **GitHub `main`에 푸시한 뒤에는 반드시 브릿지 대시보드(`https://<호스트>/ipick_bridge/`)에 접속해 개인 설정 → 최신 버전으로 자동 업데이트 버튼을 눌러야 실제 닷홈 라이브 서버에 반영됩니다.** 푸시만 하거나 대시보드 자동 확인에 맡기면 반영이 지연되거나 되지 않을 수 있으므로, 푸시 직후 업데이트 버튼을 눌러 반영하세요. **피클(AI 에이전트)이 브릿지 코드를 수정·푸시한 경우에도 스스로 브릿지 대시보드에 접속해 업데이트를 누른 뒤 테스트·사용합니다.** 업데이트 전에는 새 코드가 라이브 서버에 적용된 것으로 보고 테스트하거나 기능을 안내하지 않습니다.
+
 ## 읽기 전용 계좌 피드 (`utils/feed.php`)
 
 외부 화면(피클 미니앱 등)이 텔레그램·브릿지 키 서명 없이 잔고·미체결 요약만 읽을 때 쓰는 엔드포인트입니다. `data/auto_secret.php` 의 `token` 값을 `?token=` 또는 `X-Feed-Token` 헤더로 보냅니다. HTTPS 에서만 동작합니다.
@@ -116,6 +118,7 @@ Node.js가 없는 일반 PHP 서버에서도 동작하며, HMAC-SHA256 상호 �
 AI 에이전트는 사용자의 명시적 요청을 구조화한 뒤 아래 `monitor_*` 액션으로 감시를 관리할 수 있습니다. `utils/managed.php` 주소와 인증은 위 관리 주문 대행과 같습니다. 클라이언트는 `telegramId`, 거래소 키, 패스프레이즈, `autoExecute`를 보내지 않습니다. 브릿지가 설정의 사용자 ID를 넣고, 서버는 브릿지 HMAC·권한·수동 보유 여부를 확인합니다.
 
 - 등록: `{"action":"monitor_register","requestId":"mon-btc-001","symbol":"KRW-BTC","takeProfitPercent":2,"stopLossPercent":3,"amountKrw":20000,"durationMinutes":1440}`
+- 매도 규모는 `amountKrw`(원화 금액)·`quantity`(코인 수량)·`sellAll`(보유 전량, `true`) 중 정확히 하나만 보냅니다. `amountKrw`와 `quantity`는 0보다 큰 숫자여야 하고, `sellAll`은 불리언 `true`만 받습니다(예: `{"action":"monitor_register","requestId":"mon-btc-002","symbol":"KRW-BTC","takeProfitPercent":2,"quantity":0.0015,"durationMinutes":1440}` 또는 `"sellAll":true`).
 - 목록: `{"action":"monitor_list","requestId":"mon-list-001"}`
 - 취소: `{"action":"monitor_cancel","requestId":"mon-cancel-001","ruleId":"<등록 응답의 rule.id>"}`
 - `stopLossPercent`는 양수 절댓값(예: 3은 기준가 대비 -3%)이며 생략하면 손절 조건이 없습니다. `durationMinutes`는 1~1440 정수이며 생략하면 24시간입니다. 최소 매도 금액은 5,000원입니다.

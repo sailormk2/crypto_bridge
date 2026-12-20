@@ -525,12 +525,31 @@ if (!function_exists('managed_main')) {
             managed_invalid('order 는 JSON 객체여야 합니다.');
         }
         if ($action === 'monitor_register') {
-            $allowed = ['action', 'requestId', 'symbol', 'takeProfitPercent', 'stopLossPercent', 'amountKrw', 'durationMinutes'];
+            $allowed = ['action', 'requestId', 'symbol', 'takeProfitPercent', 'stopLossPercent', 'amountKrw', 'quantity', 'sellAll', 'durationMinutes'];
             if (array_diff(array_keys($input), $allowed) || !is_string($input['symbol'] ?? null) ||
-                !is_numeric($input['takeProfitPercent'] ?? null) || !is_numeric($input['amountKrw'] ?? null) ||
+                trim((string) ($input['symbol'] ?? '')) === '' || !is_numeric($input['takeProfitPercent'] ?? null) ||
                 (isset($input['stopLossPercent']) && !is_numeric($input['stopLossPercent'])) ||
                 (isset($input['durationMinutes']) && !is_numeric($input['durationMinutes']))) {
-                managed_invalid('monitor_register 에는 symbol, takeProfitPercent, amountKrw와 선택적 stopLossPercent, durationMinutes만 보낼 수 있습니다.');
+                managed_invalid('monitor_register 에는 symbol, takeProfitPercent와 amountKrw·quantity·sellAll 중 하나, 선택적 stopLossPercent·durationMinutes만 보낼 수 있습니다.');
+            }
+            // 매도 규모는 amountKrw(원화 금액) · quantity(코인 수량) · sellAll(전량 매도) 중 정확히 하나만 지정한다.
+            $sizeFields = [];
+            foreach (['amountKrw', 'quantity', 'sellAll'] as $sizeKey) {
+                if (array_key_exists($sizeKey, $input)) {
+                    $sizeFields[] = $sizeKey;
+                }
+            }
+            if (count($sizeFields) !== 1) {
+                managed_invalid('monitor_register 에는 amountKrw·quantity·sellAll 중 정확히 하나만 보내야 합니다.');
+            }
+            if (array_key_exists('amountKrw', $input) && (!is_numeric($input['amountKrw']) || (float) $input['amountKrw'] <= 0)) {
+                managed_invalid('amountKrw 는 0보다 큰 숫자여야 합니다.');
+            }
+            if (array_key_exists('quantity', $input) && (!is_numeric($input['quantity']) || (float) $input['quantity'] <= 0)) {
+                managed_invalid('quantity 는 0보다 큰 숫자여야 합니다.');
+            }
+            if (array_key_exists('sellAll', $input) && $input['sellAll'] !== true) {
+                managed_invalid('sellAll 은 true 만 보낼 수 있습니다.');
             }
         }
         if ($action === 'monitor_list' && array_diff(array_keys($input), ['action', 'requestId'])) {
