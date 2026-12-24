@@ -13,6 +13,12 @@ php -m | grep -iE "curl|openssl|json"
 - PHP 7.4 이상(권장 PHP 8.x) 및 `curl`, `openssl`, `json` 모듈이 모두 활성화되어 있어야 합니다.
 
 ## 2. 웹루트 배치 및 권한 설정
+공개 Git 저장소 `https://github.com/sailormk2/crypto_bridge`에서 소스를 가져옵니다. 설치할 서버와 경로를 사용자에게 확인하고, 작업용 디렉터리에 저장소를 복제한 뒤 필요한 브릿지 파일을 웹루트에 배치하세요. `.git`과 미니앱, 개발 문서는 웹루트에 공개하지 않습니다. 기존 설치가 있으면 `data/`의 설정·사용자 데이터와 비밀정보를 덮어쓰지 말고 백업 및 갱신 방법을 먼저 확인하세요.
+
+```bash
+git clone https://github.com/sailormk2/crypto_bridge.git
+```
+
 웹 서버의 도메인 루트(예: `/var/www/html/ipick_bridge` 또는 `~/public_html/ipick_bridge`)에 파일을 배치합니다.
 
 ```bash
